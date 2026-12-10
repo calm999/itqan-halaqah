@@ -303,14 +303,21 @@ export function authenticateUser(state, usernameInput, passwordInput) {
  */
 export function getScopedData(state, authUser, selectedCircleId = null) {
   if (!authUser || authUser.role === 'supervisor') {
+    const activeCircles =
+      selectedCircleId && selectedCircleId !== 'all' && state.circles.some((c) => c.id === selectedCircleId)
+        ? state.circles.filter((c) => c.id === selectedCircleId)
+        : state.circles;
+    const activeIds = new Set(activeCircles.map((c) => c.id));
+    const scopedStudents = state.students.filter((s) => activeIds.has(s.circleId));
+    const studentIds = new Set(scopedStudents.map((s) => s.id));
     return {
-      circles: state.circles,
+      circles: activeCircles,
       allCircles: state.circles,
       ownCircles: state.circles,
       ownCircleIds: new Set(state.circles.map((c) => c.id)),
-      students: state.students,
-      sessions: state.sessions,
-      attendance: state.attendance,
+      students: scopedStudents,
+      sessions: state.sessions.filter((s) => studentIds.has(s.studentId)),
+      attendance: state.attendance.filter((a) => studentIds.has(a.studentId)),
       isReadOnlyView: false,
     };
   }
@@ -322,7 +329,8 @@ export function getScopedData(state, authUser, selectedCircleId = null) {
 
     if (selectedCircleId === 'all') {
       activeCircles = state.circles;
-      isReadOnlyView = state.circles.some((c) => !ownCircleIds.has(c.id));
+      // Keep logger active for the teacher's own students even when viewing all circles
+      isReadOnlyView = ownCircles.length === 0;
     } else if (selectedCircleId && state.circles.some((c) => c.id === selectedCircleId)) {
       activeCircles = state.circles.filter((c) => c.id === selectedCircleId);
       isReadOnlyView = !ownCircleIds.has(selectedCircleId);

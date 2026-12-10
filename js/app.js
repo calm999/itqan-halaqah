@@ -130,6 +130,7 @@ const ui = {
     pagesRecited: 2,
     mistakes: { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 },
     notes: '',
+    markJuzComplete: false,
   },
 };
 
@@ -226,6 +227,9 @@ function getScope() {
   if (ui.authUser?.role === 'teacher') {
     return getScopedData(state, ui.authUser, ui.teacherCircleFilter || null);
   }
+  if (ui.authUser?.role === 'supervisor' && ui.role === 'teacher') {
+    return getScopedData(state, ui.authUser, ui.teacherCircleFilter || null);
+  }
   return getScopedData(state, ui.authUser);
 }
 
@@ -234,6 +238,31 @@ function getSurahForPage(pageNum) {
   if (ayahs.length > 0) return ayahs[0][0];
   const found = SURAHS.find((s) => pageNum >= s.startPage && pageNum <= s.endPage);
   return found ? found.num : 1;
+}
+
+function selectStudentForLogger(studentId, autoSyncSurah = true) {
+  const st = state.students.find((s) => s.id === studentId);
+  if (!st) return;
+  ui.logger.studentId = st.id;
+  ui.logger.markJuzComplete = false;
+  if (autoSyncSurah) {
+    const latest = state.sessions
+      .filter((s) => s.studentId === st.id)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
+    if (latest) {
+      ui.logger.surahNum = latest.surahNum;
+      ui.logger.startPage = Math.max(1, Math.min(604, latest.endPage < 604 ? latest.endPage : latest.startPage));
+      ui.logger.endPage = ui.logger.startPage;
+      ui.logger.pagesRecited = 1;
+    } else {
+      const juzSurahs = getSurahsInJuz(st.currentJuz || 30);
+      const firstS = juzSurahs[0] || getSurah(1);
+      ui.logger.surahNum = firstS.num;
+      ui.logger.startPage = firstS.startPage;
+      ui.logger.endPage = firstS.startPage;
+      ui.logger.pagesRecited = 1;
+    }
+  }
 }
 
 function syncValidSelections() {
@@ -254,8 +283,11 @@ function syncValidSelections() {
   const firstId = scoped.students[0]?.id || '';
   if (!scoped.students.some((s) => s.id === ui.selectedStudentId)) ui.selectedStudentId = firstId;
   if (!scoped.students.some((s) => s.id === ui.parentStudentId)) ui.parentStudentId = firstId;
-  const ownStudents = state.students.filter((s) => (scoped.ownCircleIds ? scoped.ownCircleIds.has(s.circleId) : true));
-  if (!ownStudents.some((s) => s.id === ui.logger.studentId)) ui.logger.studentId = ownStudents[0]?.id || firstId;
+  const loggerPool =
+    ui.authUser.role === 'teacher'
+      ? state.students.filter((s) => (scoped.ownCircleIds ? scoped.ownCircleIds.has(s.circleId) : true))
+      : scoped.students;
+  if (!loggerPool.some((s) => s.id === ui.logger.studentId)) ui.logger.studentId = loggerPool[0]?.id || firstId;
 }
 
 function getStudentName(student) {
@@ -854,7 +886,9 @@ function renderTeacherView() {
                 isTeacher
                   ? isReadOnlyOther
                     ? `<span class="badge badge-needsReview" style="margin-inline-start:6px;">${escapeHtml(t(ui.lang, 'viewOnlyCircleTag'))}</span>`
-                    : `<span class="badge badge-excellent" style="margin-inline-start:6px;">${escapeHtml(t(ui.lang, 'mySupervisedCircleTag'))}</span>`
+                    : ui.teacherCircleFilter === 'all'
+                      ? ''
+                      : `<span class="badge badge-excellent" style="margin-inline-start:6px;">${escapeHtml(t(ui.lang, 'mySupervisedCircleTag'))}</span>`
                   : ''
               }
             </h2>
@@ -934,15 +968,19 @@ function renderTeacherView() {
                                 .map((st) => {
                                   const status = todayAtt[st.id] || 'present';
                                   const an = calcStudentAnalytics(st, state.sessions, state.attendance);
+                                  const isSelectedInLogger = log.studentId === st.id;
                                   return `
-                                    <div class="att-row">
+                                    <div class="att-row" style="${isSelectedInLogger && canEditCircle ? 'border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary);' : ''}">
                                       <div style="min-width:0;">
                                         <div class="att-name" title="${escapeHtml(getStudentName(st))}">${escapeHtml(getStudentName(st))}</div>
                                         <div class="muted" style="font-size:11.5px;">${escapeHtml(t(ui.lang, 'juzLabel'))} ${an.activeJuz.num} · ${an.overallMasteryScore}%</div>
                                       </div>
                                       ${
                                         canEditCircle
-                                          ? `<button class="att-btn att-${status}" data-att-student="${st.id}" type="button">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</button>`
+                                          ? `<div class="row-wrap" style="gap:4px; flex-shrink:0;">
+                                               <button class="btn btn-sm ${isSelectedInLogger ? 'btn-primary' : ''}" data-followup-student="${st.id}" type="button">${escapeHtml(t(ui.lang, 'followUpBtn'))}</button>
+                                               <button class="att-btn att-${status}" data-att-student="${st.id}" type="button">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</button>
+                                             </div>`
                                           : `<div class="row-wrap" style="gap:4px;">
                                                <button type="button" class="btn btn-sm" data-goto-student="${st.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
                                                <button type="button" class="btn btn-sm" data-goto-parent="${st.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
@@ -987,7 +1025,7 @@ function renderTeacherView() {
                 ${loggerPool
                   .map(
                     (st) =>
-                      `<option value="${st.id}" ${st.id === log.studentId ? 'selected' : ''}>${escapeHtml(getStudentName(st))} (${escapeHtml(stageText(st.stage))} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${st.currentJuz})</option>`
+                      `<option value="${st.id}" ${st.id === selectedStudent.id ? 'selected' : ''}>${escapeHtml(getStudentName(st))} (${escapeHtml(stageText(st.stage))} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${st.currentJuz})</option>`
                   )
                   .join('')}
               </select>
@@ -1084,6 +1122,11 @@ function renderTeacherView() {
             <textarea id="log-notes" class="textarea" rows="2" placeholder="${escapeHtml(t(ui.lang, 'notesPlaceholder'))}">${escapeHtml(log.notes)}</textarea>
           </div>
 
+          <label style="display:flex; align-items:center; gap:8px; margin-top: 10px; padding: 8px 10px; border-radius: 9px; background: var(--primary-soft); border: 1px solid var(--border); font-size: 12.5px; font-weight: 600; cursor: pointer;">
+            <input type="checkbox" id="log-complete-juz" ${log.markJuzComplete ? 'checked' : ''} />
+            <span>${escapeHtml(t(ui.lang, 'markJuzCompleteLabel', { juz: selectedStudent.currentJuz }))}</span>
+          </label>
+
           <div class="row-wrap" style="margin-top: 14px; justify-content: flex-end;">
             <button type="submit" class="btn btn-primary" id="save-recitation-btn">${ICONS.check} ${escapeHtml(t(ui.lang, 'saveRecitation'))}</button>
           </div>
@@ -1113,6 +1156,7 @@ function renderTeacherView() {
                             </div>
                           </div>
                           <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} (${escapeHtml(t(ui.lang, 'juzLabel'))} ${m.juz})</div>
+                          ${s.notes ? `<div style="margin-top: 5px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--surface); border-inline-start: 3px solid var(--primary);">📝 ${escapeHtml(s.notes)}</div>` : ''}
                           <div class="row-wrap" style="justify-content: space-between; margin-top: 6px; font-size: 12px;">
                             <span class="muted">${escapeHtml(formatDate(s.date, ui.lang))} · ${escapeHtml(t(ui.lang, 'errorDensity'))}: <strong>${m.errorDensity}</strong></span>
                             <button type="button" class="btn-danger-ghost" data-delete-session="${s.id}">${escapeHtml(t(ui.lang, 'deleteSession'))}</button>
@@ -1146,6 +1190,7 @@ function renderTeacherView() {
                                  <span class="badge badge-${band}">${m.masteryScore}%</span>
                                </div>
                                <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} · ${escapeHtml(formatDate(s.date, ui.lang))}</div>
+                               ${s.notes ? `<div style="margin-top: 5px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--surface); border-inline-start: 3px solid var(--primary);">📝 ${escapeHtml(s.notes)}</div>` : ''}
                              </div>
                            `;
                          })
@@ -1331,6 +1376,7 @@ function renderSupervisorView() {
                       <td>${analytics.attendanceRate}%</td>
                       <td>
                         <div class="row-wrap">
+                          <button type="button" class="btn btn-primary btn-sm" data-followup-student="${student.id}">${escapeHtml(t(ui.lang, 'followUpBtn'))}</button>
                           <button type="button" class="btn btn-sm" data-goto-student="${student.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
                           <button type="button" class="btn btn-gold btn-sm" data-goto-parent="${student.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
                           <button type="button" class="btn btn-sm" data-edit-student="${student.id}">${escapeHtml(t(ui.lang, 'editBtn'))}</button>
@@ -1455,6 +1501,36 @@ function renderStudentView() {
           `
             )
             .join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">${escapeHtml(t(ui.lang, 'recentLogs'))}</h2>
+          <span class="muted">${analytics.sessions.length} ${escapeHtml(t(ui.lang, 'sessionsLogged'))}</span>
+        </div>
+        <div class="stack-sm">
+          ${
+            analytics.sessions.length === 0
+              ? `<p class="muted">${escapeHtml(t(ui.lang, 'noLogs'))}</p>`
+              : analytics.sessions
+                  .slice(0, 10)
+                  .map((s) => {
+                    const m = calcSessionMetrics(s);
+                    const band = getMasteryBand(m.masteryScore);
+                    return `
+                      <div style="border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--surface-subtle);">
+                        <div class="row-wrap" style="justify-content: space-between; margin-bottom: 4px;">
+                          <strong>${escapeHtml(getSurahName(s.surahNum))} (${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))})</strong>
+                          <span class="badge badge-${band}">${m.masteryScore}%</span>
+                        </div>
+                        <div class="muted">${escapeHtml(formatDate(s.date, ui.lang))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${m.juz} · ${escapeHtml(t(ui.lang, 'errorDensity'))}: <strong>${m.errorDensity}</strong></div>
+                        ${s.notes ? `<div style="margin-top: 5px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--surface); border-inline-start: 3px solid var(--primary);">📝 ${escapeHtml(s.notes)}</div>` : ''}
+                      </div>
+                    `;
+                  })
+                  .join('')
+          }
         </div>
       </div>
 
@@ -2195,7 +2271,11 @@ function bindEvents() {
 
   document.getElementById('mark-all-present-btn')?.addEventListener('click', async () => {
     const scoped = getScope(), today = todayIso(), syncStatus = isOffline() ? 'queued' : 'synced';
-    for (const st of scoped.students) {
+    const editableStudents =
+      ui.authUser?.role === 'teacher'
+        ? scoped.students.filter((st) => scoped.ownCircleIds?.has(st.circleId))
+        : scoped.students;
+    for (const st of editableStudents) {
       const existing = state.attendance.find((a) => a.studentId === st.id && a.date === today);
       if (existing) { existing.status = 'present'; existing.syncStatus = syncStatus; }
       else { const rec = { id: `att_${st.id}_${Date.now()}`, studentId: st.id, date: today, status: 'present', syncStatus }; state.attendance.unshift(rec); if (syncStatus === 'queued') enqueueOfflineAction(state, 'ATTENDANCE', rec); }
@@ -2203,8 +2283,31 @@ function bindEvents() {
     await saveState(state); showToast(t(ui.lang, 'attendanceSavedToast')); render();
   });
 
+  // 1-Click Follow-Up Button (Teacher Roster & Supervisor Table)
+  document.querySelectorAll('[data-followup-student]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const studentId = btn.dataset.followupStudent;
+      const st = state.students.find((x) => x.id === studentId);
+      if (!st) return;
+      ui.role = 'teacher';
+      if (ui.authUser?.role === 'supervisor') {
+        ui.teacherCircleFilter = st.circleId;
+      } else if (ui.authUser?.role === 'teacher' && ui.teacherCircleFilter !== 'all') {
+        ui.teacherCircleFilter = st.circleId;
+      }
+      ui.teacherStageFilter = 'all';
+      selectStudentForLogger(st.id, true);
+      render();
+      document.getElementById('recitation-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
   // Recitation Logger
-  document.getElementById('log-student')?.addEventListener('change', (e) => { ui.logger.studentId = e.target.value; render(); });
+  document.getElementById('log-student')?.addEventListener('change', (e) => {
+    ui.logger.studentId = e.target.value;
+    ui.logger.markJuzComplete = false;
+    render();
+  });
   document.getElementById('log-type')?.addEventListener('change', (e) => { ui.logger.type = e.target.value; render(); });
   document.getElementById('log-surah')?.addEventListener('change', (e) => {
     const s = getSurah(e.target.value);
@@ -2222,23 +2325,67 @@ function bindEvents() {
   });
   document.getElementById('log-pages')?.addEventListener('input', (e) => { ui.logger.pagesRecited = Math.max(0.25, Number(e.target.value) || 0.25); render(); });
   document.getElementById('log-notes')?.addEventListener('input', (e) => { ui.logger.notes = e.target.value; });
+  document.getElementById('log-complete-juz')?.addEventListener('change', (e) => { ui.logger.markJuzComplete = e.target.checked; });
   document.querySelectorAll('[data-mistake]').forEach((btn) => btn.addEventListener('click', () => { const key = btn.dataset.mistake; ui.logger.mistakes[key] = Math.max(0, (ui.logger.mistakes[key] || 0) + Number(btn.dataset.delta)); render(); }));
 
   document.getElementById('recitation-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const offline = isOffline();
+    const targetStudentId = document.getElementById('log-student')?.value || ui.logger.studentId;
+    if (!targetStudentId) return;
+    const typeVal = document.getElementById('log-type')?.value || ui.logger.type;
+    const surahVal = Number(document.getElementById('log-surah')?.value ?? ui.logger.surahNum) || 1;
+    const startPageVal = Math.max(1, Math.min(604, Number(document.getElementById('log-start-page')?.value ?? ui.logger.startPage) || 1));
+    const endPageVal = Math.max(startPageVal, Math.min(604, Number(document.getElementById('log-end-page')?.value ?? ui.logger.endPage) || startPageVal));
+    const pagesVal = Math.max(0.25, Number(document.getElementById('log-pages')?.value ?? ui.logger.pagesRecited) || 0.25);
+    const notesVal = String(document.getElementById('log-notes')?.value ?? ui.logger.notes ?? '').trim();
+    const markJuzComplete = Boolean(document.getElementById('log-complete-juz')?.checked ?? ui.logger.markJuzComplete);
+
     const newSession = {
       id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      studentId: ui.logger.studentId, date: todayIso(), type: ui.logger.type,
-      surahNum: Number(ui.logger.surahNum), startPage: Number(ui.logger.startPage), endPage: Number(ui.logger.endPage),
-      pagesRecited: Number(ui.logger.pagesRecited), juz: pageToJuz(ui.logger.startPage),
-      mistakes: { ...ui.logger.mistakes }, notes: ui.logger.notes.trim(), syncStatus: offline ? 'queued' : 'synced',
+      studentId: targetStudentId,
+      date: todayIso(),
+      type: typeVal,
+      surahNum: surahVal,
+      startPage: startPageVal,
+      endPage: endPageVal,
+      pagesRecited: pagesVal,
+      juz: pageToJuz(startPageVal),
+      mistakes: { ...ui.logger.mistakes },
+      notes: notesVal,
+      syncStatus: offline ? 'queued' : 'synced',
     };
     state.sessions.unshift(newSession);
     if (offline) enqueueOfflineAction(state, 'ADD_SESSION', newSession);
+
+    let completedJuzNum = null;
+    if (markJuzComplete) {
+      const st = state.students.find((x) => x.id === targetStudentId);
+      if (st) {
+        completedJuzNum = Number(st.currentJuz) || pageToJuz(startPageVal);
+        st.completedJuz = Array.from(new Set([...(st.completedJuz || []), completedJuzNum])).sort((a, b) => a - b);
+        const candidates = [];
+        for (let j = completedJuzNum - 1; j >= 1; j--) candidates.push(j);
+        for (let j = completedJuzNum + 1; j <= 30; j++) candidates.push(j);
+        const nextJuz = candidates.find((j) => !st.completedJuz.includes(j));
+        if (nextJuz) {
+          st.currentJuz = nextJuz;
+          st.currentJuzBasePages = 0;
+        }
+      }
+    }
+
     await saveState(state);
-    ui.logger.mistakes = { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 }; ui.logger.notes = ''; ui.markedAyahs = {};
-    showToast(t(ui.lang, offline ? 'savedOfflineToast' : 'savedOnlineToast')); render();
+    ui.logger.mistakes = { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 };
+    ui.logger.notes = '';
+    ui.logger.markJuzComplete = false;
+    ui.markedAyahs = {};
+    showToast(
+      completedJuzNum
+        ? t(ui.lang, 'juzCompletedToast', { juz: completedJuzNum })
+        : t(ui.lang, offline ? 'savedOfflineToast' : 'savedOnlineToast')
+    );
+    render();
   });
 
   document.querySelectorAll('[data-delete-session]').forEach((btn) => btn.addEventListener('click', async () => {
