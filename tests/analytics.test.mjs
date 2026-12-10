@@ -15,15 +15,20 @@ import {
   decodeParentSnapshot,
 } from '../js/analytics.js';
 import {
+  REGIONS,
   createSeedState,
   enqueueOfflineAction,
   flushSyncQueue,
+  addSupervisor,
   addTeacher,
   updateTeacher,
   deleteTeacher,
   addCircle,
   updateCircle,
   deleteCircle,
+  assignSubgroupTeacher,
+  moveStudentSubgroup,
+  moveStudentCircle,
   addStudent,
   updateStudent,
   deleteStudent,
@@ -31,6 +36,12 @@ import {
   permanentlyDeleteArchivedStudent,
   authenticateUser,
   getScopedData,
+  canEditStudentProgress,
+  addExam,
+  createSupervisorRequest,
+  resolveSupervisorRequest,
+  buildWhatsAppUrl,
+  buildMailtoUrl,
 } from '../js/storage.js';
 import {
   STAGES,
@@ -401,6 +412,113 @@ test('Real-time Cloud Sync link encoding/decoding and Supabase schema are valid'
     enabled: true,
   });
 });
+
+test('3 Top Supervisors (Ali954, Ali522, Ali999 / 777) & Level 2 Regional Supervisors (North/West/South/East/Center) work with proper RBAC', () => {
+  const state = createSeedState();
+  assert.equal(REGIONS.length, 5);
+  assert.deepEqual(REGIONS.map((r) => r.id), ['north', 'west', 'south', 'east', 'center']);
+
+  // Verify the 3 Level 1 Top Supervisors
+  for (const uname of ['Ali954', 'Ali522', 'Ali999']) {
+    const u = authenticateUser(state, uname, '777');
+    assert.ok(u, `Expected ${uname} to authenticate`);
+    assert.equal(u.role, 'supervisor');
+    assert.equal(u.level, 1);
+  }
+
+  // Level 1 adds a Level 2 Regional Supervisor for North & West
+  addSupervisor(state, {
+    level: 2,
+    nameAr: 'مشرف الشمال والغرب',
+    nameEn: 'North & West Supervisor',
+    username: 'nw_sup',
+    password: '777',
+    regions: ['north', 'west'],
+    email: 'nw@itqan.org',
+    whatsapp: '+966500001111',
+  });
+  const regSup = authenticateUser(state, 'nw_sup', '777');
+  assert.ok(regSup);
+  assert.equal(regSup.level, 2);
+
+  // Scoped only to North & West circles (c1 is north, c2 is center)
+  const regScope = getScopedData(state, regSup);
+  assert.equal(regScope.circles.length, 1);
+  assert.equal(regScope.circles[0].id, 'c1');
+
+  // Level 2 adds a new circle in West and moves a student from c1 (north) into the new West circle
+  const westCircle = addCircle(state, { nameAr: 'حلقة الغرب', nameEn: 'West Circle', region: 'west', teacherId: 't1' });
+  const moved = moveStudentCircle(state, 'st1', westCircle.id, regSup);
+  assert.equal(moved.ok, true);
+  assert.equal(state.students.find((s) => s.id === 'st1').circleId, westCircle.id);
+
+  // Level 2 cannot edit progress of a student in Center (c2) outside their regions
+  assert.equal(canEditStudentProgress(state, regSup, 'st2'), false);
+});
+
+test('Same-circle subgroup teacher assignment, substitute recording, cross-circle block, exams, and teacher requests', () => {
+  const state = createSeedState();
+  const t1 = authenticateUser(state, 'abdullah', '123');
+  const t3Rec = addTeacher(state, { nameAr: 'الشيخ خالد', nameEn: 'Sheikh Khalid', username: 'khalid', password: '123', email: 'khalid@itqan.org', whatsapp: '+966509998877' });
+  const t3 = authenticateUser(state, 'khalid', '123');
+
+  // t1 assigns 'primary' subgroup in his own circle (c1) to t3
+  const assignRes = assignSubgroupTeacher(state, 'c1', 'primary', t3Rec.id, t1);
+  assert.equal(assignRes.ok, true);
+
+  // Now t3 belongs to c1 AND can record progress/exams for ANY subgroup in c1 (even secondary_uni student st1 when t1 is absent!)
+  assert.equal(canEditStudentProgress(state, t3, 'st1'), true);
+  assert.equal(canEditStudentProgress(state, t3, 'st5'), true);
+  const exOk = addExam(state, { studentId: 'st1', title: 'اختبار الجزء 25', juz: 25, score: 94 }, t3);
+  assert.equal(exOk.ok, true);
+
+  // t3 can move st5 from primary to intermediate inside SAME circle c1
+  const moveSub = moveStudentSubgroup(state, 'st5', 'intermediate', t3);
+  assert.equal(moveSub.ok, true);
+  assert.equal(state.students.find((s) => s.id === 'st5').stage, 'intermediate');
+
+  // Strictly BLOCKED from editing marks/exams/progress of st2 in DIFFERENT circle (c2)!
+  assert.equal(canEditStudentProgress(state, t3, 'st2'), false);
+  const exBlocked = addExam(state, { studentId: 'st2', title: 'اختبار غير مصرح', juz: 4, score: 50 }, t3);
+  assert.equal(exBlocked.ok, false);
+  const crossMoveBlocked = moveStudentCircle(state, 'st5', 'c2', t3);
+  assert.equal(crossMoveBlocked.ok, false);
+
+  // Teacher sends transfer request to Supervisor, and Supervisor Ali954 approves it -> auto-transfers student!
+  const req = createSupervisorRequest(
+    state,
+    { type: 'transfer_student', circleId: 'c1', studentId: 'st5', targetCircleId: 'c2', message: 'نقل الطالب لقرب سكنه' },
+    t3
+  );
+  assert.equal(req.status, 'pending');
+  const sup954 = authenticateUser(state, 'Ali954', '777');
+  const resolved = resolveSupervisorRequest(state, req.id, 'approved', 'تمت الموافقة', sup954);
+  assert.equal(resolved.ok, true);
+  assert.equal(req.status, 'approved');
+  assert.equal(state.students.find((s) => s.id === 'st5').circleId, 'c2');
+});
+
+test('Email & WhatsApp phone registration and report URL builders work accurately', () => {
+  const state = createSeedState();
+  const st = addStudent(state, {
+    nameAr: 'سلمان فهد',
+    nameEn: 'Salman Fahad',
+    circleId: 'c1',
+    stage: 'primary',
+    email: 'salman@itqan.org',
+    whatsapp: '+966 55 123 4567',
+    parentEmail: 'father@itqan.org',
+    parentWhatsapp: '+966 50 987 6543',
+  });
+  assert.equal(st.email, 'salman@itqan.org');
+  assert.equal(st.parentWhatsapp, '+966 50 987 6543');
+
+  const waUrl = buildWhatsAppUrl(st.parentWhatsapp, 'تقرير الطالب سلمان');
+  assert.ok(waUrl.startsWith('https://wa.me/966509876543?text='));
+  const mailUrl = buildMailtoUrl(st.parentEmail, 'تقرير متابعة', 'مرحباً بكم');
+  assert.ok(mailUrl.startsWith('mailto:father%40itqan.org?subject='));
+});
+
 
 
 

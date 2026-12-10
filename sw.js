@@ -1,4 +1,4 @@
-const CACHE_NAME = 'itqan-halaqah-v5';
+const CACHE_NAME = 'itqan-halaqah-v6';
 const ASSETS = [
   './',
   './index.html',
