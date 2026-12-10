@@ -1,0 +1,27 @@
+{
+  "name": "إتقان — إدارة حلقات تحفيظ القرآن الكريم",
+  "short_name": "إتقان",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f7f5f0",
+  "theme_color": "#0f6e56",
+  "description": "Offline-first Arabic (RTL) & English Quran memorization circle manager with 604-page Mushaf, Sheikh Ali Al-Hudhaifi recitation, Excel I/O, and real-time cloud sync.",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

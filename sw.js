@@ -1,0 +1,54 @@
+const CACHE_NAME = 'itqan-halaqah-v4';
+const ASSETS = [
+  './',
+  './index.html',
+  './styles.css',
+  './manifest.json',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/apple-touch-icon.png',
+  './data/quran-pages.json',
+  './js/quran-data.js',
+  './js/analytics.js',
+  './js/i18n.js',
+  './js/storage.js',
+  './js/excel-io.js',
+  './js/mushaf.js',
+  './js/cloud-sync.js',
+  './js/app.js',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  // Never intercept Supabase cloud sync API or cross-origin audio streams
+  if (url.origin !== self.location.origin || url.pathname.includes('/audio/')) return;
+
+  event.respondWith(
+    caches.match(req).then((cached) =>
+      cached ||
+      fetch(req).then((resp) => {
+        if (resp && resp.status === 200 && resp.type === 'basic') {
+          const clone = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+        }
+        return resp;
+      }).catch(() => cached)
+    )
+  );
+});

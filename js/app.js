@@ -1,0 +1,2522 @@
+import { JUZ_LIST, SURAHS, getSurah, getSurahsInJuz, pageToJuz } from './quran-data.js';
+import {
+  MISTAKE_WEIGHTS,
+  calcWeightedMistakes,
+  calcErrorDensity,
+  calcMasteryScore,
+  calcSessionMetrics,
+  calcStudentAnalytics,
+  calcCircleSummary,
+  buildParentSnapshot,
+  encodeParentSnapshot,
+  decodeParentSnapshot,
+  getMasteryBand,
+} from './analytics.js';
+import { t, formatDate } from './i18n.js';
+import {
+  createSeedState,
+  loadState,
+  saveState as saveLocalState,
+  enqueueOfflineAction,
+  flushSyncQueue,
+  authenticateUser,
+  getScopedData,
+  addTeacher,
+  updateTeacher,
+  deleteTeacher,
+  addCircle,
+  updateCircle,
+  deleteCircle,
+  addStudent,
+  updateStudent,
+  deleteStudent,
+  restoreArchivedStudent,
+  permanentlyDeleteArchivedStudent,
+} from './storage.js';
+import {
+  STAGES,
+  getStageLabel,
+  buildWorkbookXlsx,
+  buildTemplateSheets,
+  buildFullSheets,
+  parseImportFile,
+  importWorkbookToState,
+  rowsToTsv,
+  bytesToBase64,
+} from './excel-io.js';
+import {
+  EXPECTED_QURAN_SHA256,
+  QURAN_RECITERS,
+  loadMushafData,
+  setCustomMushafData,
+  getPageAyahs,
+  searchQuranAyahs,
+  verifyAndParseUploadedQuran,
+  mapAudioFilesToSurahs,
+  getSurahAudioSource,
+} from './mushaf.js';
+import {
+  SUPABASE_SETUP_SQL,
+  loadCloudConfig,
+  saveCloudConfig,
+  clearCloudConfig,
+  encodeCloudSyncLink,
+  decodeCloudSyncToken,
+  createCloudSyncController,
+} from './cloud-sync.js';
+
+const AUTH_KEY = 'itqan_auth_session_v1';
+const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
+const THEME_LIST = [
+  { id: 'emerald', color: '#0f6e56' },
+  { id: 'sapphire', color: '#1d4ed8' },
+  { id: 'amber', color: '#b45309' },
+  { id: 'midnight', color: '#0f172a' },
+];
+
+function loadSavedAuth() {
+  try {
+    const raw = localStorage.getItem(AUTH_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+const ui = {
+  lang: localStorage.getItem('itqan_lang') || 'ar',
+  theme: localStorage.getItem('itqan_theme') || 'emerald',
+  authUser: loadSavedAuth(),
+  loginError: '',
+  role: 'supervisor',
+  simulatedOffline: false,
+  selectedStudentId: '',
+  parentStudentId: '',
+  teacherCircleFilter: '',
+  teacherStageFilter: 'all',
+  supervisorFilter: 'all',
+  supervisorCircleFilter: 'all',
+  supervisorStageFilter: 'all',
+  supervisorSearch: '',
+  modalJuzNum: null,
+  modal: null,
+  sharedParentSnapshot: null,
+  toastMsg: '',
+  toastTimer: null,
+  // Mushaf & Audio state
+  mushaf: null,
+  mushafPage: 1,
+  mushafFontSize: 24,
+  mushafSearch: '',
+  mushafResults: [],
+  showLoggerMushaf: false,
+  activeMistakeBrush: 'memoryGap',
+  markedAyahs: {}, // { "surah:ayah": "memoryGap"|"linkage"|"tajweed"|"selfCorrection" }
+  shaStatus: null, // { sha256, matched }
+  audioReciter: IS_LOCAL_HOST ? 'hudhaifi_local' : 'hudhaifi_64',
+  localAudioMap: {},
+  localAudioFolderName: '',
+  audioLoop: false,
+  audioSpeed: 1,
+  studentAudioSurah: null,
+  autoPlayNextAudio: false,
+  cloudStatus: { status: 'disconnected', lastError: '', lastSyncedAt: '', roomId: '' },
+  logger: {
+    studentId: '',
+    type: 'hifz',
+    surahNum: 42,
+    startPage: 488,
+    endPage: 489,
+    pagesRecited: 2,
+    mistakes: { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 },
+    notes: '',
+  },
+};
+
+let state = null;
+const todayIso = () => new Date().toISOString().slice(0, 10);
+
+const cloudSync = createCloudSyncController({
+  onRemoteState: async (remoteState) => {
+    if (!remoteState || !Array.isArray(remoteState.students)) return;
+    state = { ...remoteState, syncQueue: state?.syncQueue || [] };
+    await saveLocalState(state);
+    showToast(t(ui.lang, 'cloudRemoteUpdatedToast'));
+    render();
+  },
+  onStatusChange: (st) => {
+    ui.cloudStatus = st;
+    const badge = document.getElementById('cloud-sync-btn-label');
+    if (badge) {
+      badge.textContent =
+        st.status === 'connected'
+          ? t(ui.lang, 'cloudConnected')
+          : st.status === 'syncing' || st.status === 'connecting'
+            ? t(ui.lang, 'cloudSyncing')
+            : st.status === 'error'
+              ? t(ui.lang, 'cloudError')
+              : t(ui.lang, 'cloudSyncBtn');
+    }
+  },
+});
+
+async function saveState(nextState) {
+  await saveLocalState(nextState);
+  if (!isOffline() && cloudSync.isConnected()) {
+    cloudSync.schedulePush(nextState);
+  }
+}
+
+function isOffline() {
+  return ui.simulatedOffline || (typeof navigator !== 'undefined' && navigator.onLine === false);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showToast(message) {
+  ui.toastMsg = message;
+  clearTimeout(ui.toastTimer);
+  renderToast();
+  ui.toastTimer = setTimeout(() => {
+    ui.toastMsg = '';
+    renderToast();
+  }, 3600);
+}
+
+function renderToast() {
+  const existing = document.getElementById('toast-box');
+  if (!ui.toastMsg) {
+    if (existing) existing.remove();
+    return;
+  }
+  if (existing) {
+    existing.textContent = ui.toastMsg;
+    return;
+  }
+  const el = document.createElement('div');
+  el.id = 'toast-box';
+  el.className = 'toast';
+  el.setAttribute('role', 'status');
+  el.textContent = ui.toastMsg;
+  document.body.appendChild(el);
+}
+
+function applyThemeAndDirection() {
+  document.documentElement.lang = ui.lang;
+  document.documentElement.dir = ui.lang === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.setAttribute('data-theme', ui.theme);
+}
+
+function getAllowedTabs() {
+  if (!ui.authUser) return [];
+  if (ui.authUser.role === 'supervisor') return ['supervisor', 'teacher', 'student', 'parent', 'mushaf'];
+  if (ui.authUser.role === 'teacher') return ['teacher', 'student', 'parent', 'mushaf'];
+  if (ui.authUser.role === 'student') return ['student', 'mushaf'];
+  return ['mushaf'];
+}
+
+function getScope() {
+  if (ui.authUser?.role === 'teacher') {
+    return getScopedData(state, ui.authUser, ui.teacherCircleFilter || null);
+  }
+  return getScopedData(state, ui.authUser);
+}
+
+function getSurahForPage(pageNum) {
+  const ayahs = getPageAyahs(ui.mushaf, pageNum);
+  if (ayahs.length > 0) return ayahs[0][0];
+  const found = SURAHS.find((s) => pageNum >= s.startPage && pageNum <= s.endPage);
+  return found ? found.num : 1;
+}
+
+function syncValidSelections() {
+  if (!ui.authUser) return;
+  const tabs = getAllowedTabs();
+  if (!tabs.includes(ui.role)) ui.role = tabs[0];
+
+  if (ui.authUser.role === 'teacher') {
+    const own = state.circles.filter((c) => c.teacherId === ui.authUser.id);
+    if (!ui.teacherCircleFilter || (ui.teacherCircleFilter !== 'all' && !state.circles.some((c) => c.id === ui.teacherCircleFilter))) {
+      ui.teacherCircleFilter = own[0]?.id || 'all';
+    }
+  } else if (ui.authUser.role === 'supervisor' && !ui.teacherCircleFilter) {
+    ui.teacherCircleFilter = 'all';
+  }
+
+  const scoped = getScope();
+  const firstId = scoped.students[0]?.id || '';
+  if (!scoped.students.some((s) => s.id === ui.selectedStudentId)) ui.selectedStudentId = firstId;
+  if (!scoped.students.some((s) => s.id === ui.parentStudentId)) ui.parentStudentId = firstId;
+  const ownStudents = state.students.filter((s) => (scoped.ownCircleIds ? scoped.ownCircleIds.has(s.circleId) : true));
+  if (!ownStudents.some((s) => s.id === ui.logger.studentId)) ui.logger.studentId = ownStudents[0]?.id || firstId;
+}
+
+function getStudentName(student) {
+  return ui.lang === 'ar' ? student.nameAr : student.nameEn;
+}
+
+function getCircle(circleId) {
+  return (
+    state.circles.find((c) => c.id === circleId) ||
+    state.circles[0] || { id: '', nameAr: '—', nameEn: '—', teacherId: '', teacherAr: '', teacherEn: '' }
+  );
+}
+
+function getCircleName(circle) {
+  return ui.lang === 'ar' ? circle.nameAr : circle.nameEn;
+}
+
+function getTeacherForCircle(circle) {
+  if (circle.teacherId) {
+    const found = state.teachers.find((x) => x.id === circle.teacherId);
+    if (found) return found;
+  }
+  if (circle.teacherAr || circle.teacherEn) {
+    return { nameAr: circle.teacherAr, nameEn: circle.teacherEn };
+  }
+  return null;
+}
+
+function getTeacherName(circle) {
+  const teacher = getTeacherForCircle(circle);
+  if (!teacher) return t(ui.lang, 'unassigned');
+  return ui.lang === 'ar' ? teacher.nameAr : teacher.nameEn;
+}
+
+function getSurahName(num) {
+  const s = getSurah(num);
+  return ui.lang === 'ar' ? `${s.num}. ${s.ar}` : `${s.num}. ${s.en}`;
+}
+
+function stageText(stageId) {
+  return t(ui.lang, `stages.${stageId || 'primary'}`);
+}
+
+function stageBadge(stageId) {
+  const s = stageId || 'primary';
+  return `<span class="badge stage-pill-${s}">${escapeHtml(stageText(s))}</span>`;
+}
+
+function getTodayAttendanceMap() {
+  const today = todayIso();
+  const map = {};
+  for (const a of state.attendance) {
+    if (a.date === today) map[a.studentId] = a.status;
+  }
+  return map;
+}
+
+function getParentShareUrl(studentId) {
+  const scoped = getScope();
+  const student = scoped.students.find((s) => s.id === studentId) || scoped.students[0];
+  if (!student) return null;
+  const circle = getCircle(student.circleId);
+  const teacher = getTeacherForCircle(circle);
+  const analytics = calcStudentAnalytics(student, state.sessions, state.attendance);
+  const snapshot = buildParentSnapshot(
+    student,
+    analytics,
+    {
+      ar: `${circle.nameAr} (${t('ar', `stages.${student.stage || 'primary'}`)})`,
+      en: `${circle.nameEn} (${t('en', `stages.${student.stage || 'primary'}`)})`,
+    },
+    { ar: teacher?.nameAr || t('ar', 'unassigned'), en: teacher?.nameEn || t('en', 'unassigned') }
+  );
+  const token = encodeParentSnapshot(snapshot);
+  const base = window.location.href.split('#')[0];
+  return { url: `${base}#parent=${token}`, token, snapshot };
+}
+
+function checkUrlHashForParentCard() {
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#parent=')) {
+    const decoded = decodeParentSnapshot(hash);
+    if (decoded) {
+      ui.sharedParentSnapshot = decoded;
+      return;
+    }
+  }
+  ui.sharedParentSnapshot = null;
+}
+
+function triggerDownload(blob, filename, options = {}) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } catch {
+    // Fallback modal handles sandboxed environments
+  }
+  const bytes = options.bytes || null;
+  const dataUri = bytes ? `data:${blob.type || 'application/octet-stream'};base64,${bytesToBase64(bytes)}` : null;
+  if (ui.lastExportUrl) {
+    try { URL.revokeObjectURL(ui.lastExportUrl); } catch {}
+  }
+  ui.lastExportUrl = url;
+  ui.modal = {
+    type: 'exportReady',
+    filename,
+    blobUrl: url,
+    dataUri,
+    sizeKb: Math.max(1, Math.round((blob.size || 0) / 1024)),
+    sheets: options.sheets || [],
+    rawText: options.rawText || '',
+  };
+  render();
+}
+
+const ICONS = {
+  book: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+  award: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>`,
+  copy: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
+  link: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+  printer: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>`,
+  check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+};
+
+function renderThemeSwatches() {
+  return `
+    <div class="theme-swatches" title="${escapeHtml(t(ui.lang, 'themeLabel'))}">
+      ${THEME_LIST.map(
+        (th) =>
+          `<button type="button" class="swatch-btn ${ui.theme === th.id ? 'active' : ''}" data-theme-pick="${th.id}" style="background:${th.color};" title="${escapeHtml(t(ui.lang, `themes.${th.id}`))}"></button>`
+      ).join('')}
+    </div>
+  `;
+}
+
+// ---------------- LOGIN VIEW ----------------
+
+function renderLoginScreen() {
+  return `
+    <div class="login-wrap">
+      <div class="row-wrap" style="justify-content: space-between; margin-bottom: 12px;">
+        ${renderThemeSwatches()}
+        <button class="btn btn-gold btn-sm" id="lang-toggle-btn" type="button">${escapeHtml(t(ui.lang, 'langToggle'))}</button>
+      </div>
+
+      <div class="card" style="padding: 0; overflow: hidden;">
+        <div class="login-hero">
+          <div style="display:inline-grid; place-items:center; width:50px; height:50px; border-radius:14px; background: rgba(255,255,255,0.2); margin-bottom: 10px;">
+            ${ICONS.book}
+          </div>
+          <h1 style="margin:0; font-size:20px;">${escapeHtml(t(ui.lang, 'loginTitle'))}</h1>
+          <p style="margin:6px 0 0; font-size:13px; opacity:0.92;">${escapeHtml(t(ui.lang, 'loginSubtitle'))}</p>
+        </div>
+
+        <form id="login-form" style="padding: 20px 22px;" class="stack-sm">
+          <div class="form-field">
+            <label for="login-username">${escapeHtml(t(ui.lang, 'usernameLabel'))}</label>
+            <input id="login-username" class="input" required autocomplete="username" placeholder="ali ali" />
+          </div>
+          <div class="form-field">
+            <label for="login-password">${escapeHtml(t(ui.lang, 'passwordLabel'))}</label>
+            <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="•••" />
+          </div>
+          ${
+            ui.loginError
+              ? `<div style="color: var(--danger); background: var(--danger-soft); padding: 8px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;">${escapeHtml(ui.loginError)}</div>`
+              : ''
+          }
+          <button type="submit" class="btn btn-primary" id="login-submit-btn" style="padding: 11px 16px; margin-top: 4px;">
+            ${escapeHtml(t(ui.lang, 'loginBtn'))}
+          </button>
+        </form>
+
+        <div style="border-top: 1px solid var(--border); padding: 14px 22px 18px; background: var(--surface-subtle);">
+          <strong style="font-size: 12.5px; display: block; margin-bottom: 4px;">${escapeHtml(t(ui.lang, 'demoAccountsTitle'))}</strong>
+          <div class="muted" style="margin-bottom: 10px; font-size: 12px;">${escapeHtml(t(ui.lang, 'demoFillHint'))}</div>
+          <div class="stack-sm" style="gap: 6px;">
+            <button type="button" class="btn btn-sm" style="justify-content: space-between;" data-quick-login="ali ali" data-quick-pass="777">
+              <span><strong>${escapeHtml(t(ui.lang, 'roles.supervisor'))}:</strong> علي علي / Ali Ali</span>
+              <span class="muted" dir="ltr">ali ali · 777</span>
+            </button>
+            ${state.teachers
+              .slice(0, 3)
+              .map((tr) => {
+                const cir = state.circles.find((c) => c.teacherId === tr.id);
+                return `
+                  <button type="button" class="btn btn-sm" style="justify-content: space-between;" data-quick-login="${escapeHtml(tr.username)}" data-quick-pass="${escapeHtml(tr.password)}">
+                    <span><strong>${escapeHtml(t(ui.lang, 'roles.teacher'))}:</strong> ${escapeHtml(ui.lang === 'ar' ? tr.nameAr : tr.nameEn)}${cir ? ` (${escapeHtml(getCircleName(cir))})` : ''}</span>
+                    <span class="muted" dir="ltr">${escapeHtml(tr.username)} · ${escapeHtml(tr.password)}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+            ${
+              state.students[0]
+                ? `<button type="button" class="btn btn-sm" style="justify-content: space-between;" data-quick-login="${escapeHtml(state.students[0].username)}" data-quick-pass="${escapeHtml(state.students[0].password)}">
+                     <span><strong>${escapeHtml(t(ui.lang, 'roles.student'))}:</strong> ${escapeHtml(getStudentName(state.students[0]))}</span>
+                     <span class="muted" dir="ltr">${escapeHtml(state.students[0].username)} · ${escapeHtml(state.students[0].password)}</span>
+                   </button>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ---------------- HEADER & NAV ----------------
+
+function renderHeader() {
+  const offline = isOffline();
+  const pendingCount = (state.syncQueue || []).length;
+  const userName = ui.lang === 'ar' ? ui.authUser.nameAr : ui.authUser.nameEn;
+  const scoped = getScope();
+  const teacherCirclesText =
+    ui.authUser.role === 'teacher' && (scoped.ownCircles || []).length > 0
+      ? ` · ${t(ui.lang, 'myHalaqahLabel')} ${scoped.ownCircles.map((c) => getCircleName(c)).join('، ')}`
+      : '';
+
+  return `
+    <header class="topbar no-print">
+      <div class="brand">
+        <div class="brand-mark">${ICONS.book}</div>
+        <div>
+          <h1>${escapeHtml(t(ui.lang, 'appName'))}</h1>
+          <p>
+            <strong style="color: var(--primary);">${escapeHtml(t(ui.lang, 'welcomeUser', { name: userName }))}</strong>
+            (${escapeHtml(t(ui.lang, `roles.${ui.authUser.role}`))})${escapeHtml(teacherCirclesText)}
+          </p>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        ${renderThemeSwatches()}
+        <span class="status-pill ${offline ? 'is-offline' : 'is-online'}" id="connectivity-badge">
+          <span class="status-dot"></span>
+          ${escapeHtml(offline ? t(ui.lang, 'offline') : t(ui.lang, 'online'))}
+          ${pendingCount > 0 ? ` · ${pendingCount} ${escapeHtml(t(ui.lang, 'pendingSync'))}` : ''}
+        </span>
+        <button class="btn btn-sm ${ui.cloudStatus.status === 'connected' ? 'btn-primary' : ''}" id="open-cloud-sync-btn" type="button" title="${escapeHtml(t(ui.lang, 'cloudModalTitle'))}">
+          <span id="cloud-sync-btn-label">${escapeHtml(
+            ui.cloudStatus.status === 'connected'
+              ? `☁️ ${t(ui.lang, 'cloudConnected')}`
+              : ui.cloudStatus.status === 'syncing' || ui.cloudStatus.status === 'connecting'
+                ? `☁️ ${t(ui.lang, 'cloudSyncing')}`
+                : ui.cloudStatus.status === 'error'
+                  ? `⚠️ ${t(ui.lang, 'cloudError')}`
+                  : t(ui.lang, 'cloudSyncBtn')
+          )}</span>
+        </button>
+        <button class="btn btn-sm" id="toggle-offline-btn" type="button">
+          ${escapeHtml(ui.simulatedOffline ? t(ui.lang, 'goOnline') : t(ui.lang, 'simulateOffline'))}
+        </button>
+        ${
+          pendingCount > 0 && !offline
+            ? `<button class="btn btn-primary btn-sm" id="sync-now-btn" type="button">${escapeHtml(t(ui.lang, 'syncNow'))} (${pendingCount})</button>`
+            : ''
+        }
+        <button class="btn btn-gold btn-sm" id="lang-toggle-btn" type="button">${escapeHtml(t(ui.lang, 'langToggle'))}</button>
+        <button class="btn btn-sm" id="logout-btn" type="button" style="color: var(--danger);">${escapeHtml(t(ui.lang, 'logoutBtn'))}</button>
+      </div>
+    </header>
+  `;
+}
+
+function renderRoleNav() {
+  const tabs = getAllowedTabs();
+  return `
+    <nav class="role-nav no-print" aria-label="Role Navigation">
+      ${tabs
+        .map(
+          (r) => `
+        <button class="role-tab ${ui.role === r ? 'active' : ''}" data-role="${r}" type="button">
+          ${escapeHtml(t(ui.lang, `roles.${r}`))}
+        </button>`
+        )
+        .join('')}
+    </nav>
+  `;
+}
+
+function renderEmptyStudentsCard() {
+  const isTeacher = ui.authUser?.role === 'teacher';
+  return `
+    <div class="card" style="text-align:center; padding: 36px 20px;">
+      <p class="muted" style="margin-bottom: 12px;">${escapeHtml(isTeacher ? t(ui.lang, 'noAssignedCircle') : t(ui.lang, 'noStudentsEmpty'))}</p>
+      ${
+        ui.authUser?.role === 'supervisor'
+          ? `<button type="button" class="btn btn-primary" data-role="supervisor">+ ${escapeHtml(t(ui.lang, 'addStudentBtn'))}</button>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+// ---------------- FULL MUSHAF RENDERER ----------------
+
+function renderMushafPageBlock(pageNum, interactiveForLogger = false) {
+  if (!ui.mushaf) {
+    return `<div class="card" style="text-align:center; padding: 28px;"><p class="muted">${escapeHtml(t(ui.lang, 'mushafLoading'))}</p></div>`;
+  }
+  const p = Math.max(1, Math.min(604, Number(pageNum) || 1));
+  const ayahs = getPageAyahs(ui.mushaf, p);
+  const juzNum = pageToJuz(p);
+
+  let html = '';
+  let lastSurah = null;
+  for (const [surahNum, ayahNum, rawText] of ayahs) {
+    if (ayahNum === 1) {
+      const s = getSurah(surahNum);
+      html += `<div class="mushaf-surah-banner">سورة ${escapeHtml(s.ar)} (${s.num})</div>`;
+      if (surahNum !== 1 && surahNum !== 9) {
+        html += `<div class="mushaf-bismillah">${escapeHtml(t('ar', 'bismillah'))}</div>`;
+      }
+    }
+    let cleanText = rawText;
+    if (ayahNum === 1 && surahNum !== 1 && surahNum !== 9) {
+      cleanText = cleanText.replace(/^بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ\s*/, '');
+    }
+    const key = `${surahNum}:${ayahNum}`;
+    const markedType = ui.markedAyahs[key];
+    const markedClass = markedType ? `marked-${markedType}` : '';
+    html += `<span class="ayah-span ${markedClass}" ${interactiveForLogger ? `data-mark-ayah="${key}" data-surah-num="${surahNum}" data-ayah-num="${ayahNum}"` : ''}>${escapeHtml(cleanText)}<span class="ayah-num">${ayahNum}</span></span> `;
+    lastSurah = surahNum;
+  }
+
+  return `
+    <div class="mushaf-page-frame">
+      <div class="row-wrap" style="justify-content: space-between; border-bottom: 1px solid var(--mushaf-border); padding-bottom: 10px; margin-bottom: 14px;">
+        <strong>${escapeHtml(t(ui.lang, 'juzLabel'))} ${juzNum} — ${escapeHtml(ui.lang === 'ar' ? JUZ_LIST[juzNum - 1].ar : JUZ_LIST[juzNum - 1].en)}</strong>
+        <span class="badge badge-good">${escapeHtml(t(ui.lang, 'mushafPageLabel'))} ${p} / 604</span>
+      </div>
+      <div class="mushaf-text" style="font-size: ${ui.mushafFontSize}px;">
+        ${html}
+      </div>
+      <div class="row-wrap" style="justify-content: space-between; border-top: 1px solid var(--mushaf-border); padding-top: 12px; margin-top: 16px;">
+        <button type="button" class="btn btn-sm" data-mushaf-nav="${Math.max(1, p - 1)}" ${p <= 1 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'mushafPrevPage'))}</button>
+        <span class="muted">${lastSurah ? escapeHtml(getSurahName(lastSurah)) : ''}</span>
+        <button type="button" class="btn btn-sm" data-mushaf-nav="${Math.min(604, p + 1)}" ${p >= 604 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'mushafNextPage'))}</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false) {
+  const s = getSurah(surahNum);
+  const localCount = Object.keys(ui.localAudioMap || {}).length;
+  const activeReciter = ui.audioReciter || 'hudhaifi_local';
+  const src = getSurahAudioSource(s.num, activeReciter, ui.localAudioMap);
+
+  return `
+    <div class="card" style="padding: ${compact ? '12px' : '14px 16px'}; border-color: var(--primary); background: var(--surface-subtle);">
+      <div class="card-header" style="margin-bottom: 10px;">
+        <div>
+          <h3 class="card-title" style="font-size: 14px;">🔊 ${escapeHtml(t(ui.lang, showSurahSelect ? 'studentAudioTitle' : 'audioTitle'))} — <span style="color: var(--primary);">${escapeHtml(getSurahName(s.num))}</span></h3>
+          ${
+            localCount > 0
+              ? `<div class="muted" style="font-size: 12px; color: var(--primary); font-weight: 600;">${escapeHtml(t(ui.lang, 'audioLinkedBadge', { count: localCount }))}${ui.localAudioFolderName ? ` (${escapeHtml(ui.localAudioFolderName)})` : ''}</div>`
+              : ''
+          }
+        </div>
+        <div class="row-wrap">
+          <input type="file" id="audio-folder-input" webkitdirectory directory multiple accept="audio/*" style="display:none;" />
+          <input type="file" id="audio-files-input" multiple accept="audio/*" style="display:none;" />
+          ${src ? `<a href="${escapeHtml(src.downloadUrl)}" download="${escapeHtml(src.label)}" target="_blank" rel="noopener" class="btn btn-gold btn-sm" style="text-decoration:none;">${escapeHtml(t(ui.lang, 'downloadSurahMp3Btn'))}</a>` : ''}
+          ${showSurahSelect ? `<button type="button" class="btn btn-sm" data-open-mushaf-page="${s.startPage}">${escapeHtml(t(ui.lang, 'openMushafBtn'))}</button>` : ''}
+          <button type="button" class="btn btn-primary btn-sm" id="link-audio-folder-btn">${escapeHtml(t(ui.lang, 'audioLinkFolderBtn'))}</button>
+          <button type="button" class="btn btn-sm" id="link-audio-files-btn">${escapeHtml(t(ui.lang, 'audioLinkFilesBtn'))}</button>
+        </div>
+      </div>
+
+      <div class="row-wrap" style="margin-bottom: 10px; gap: 8px; align-items: center;">
+        ${
+          showSurahSelect
+            ? `<select id="audio-surah-select" class="select" style="width:auto; min-width: 175px; padding:6px 10px; font-size:12px;">
+                 ${SURAHS.map((x) => `<option value="${x.num}" ${x.num === s.num ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? `${x.num}. سورة ${x.ar}` : `${x.num}. ${x.en}`)}</option>`).join('')}
+               </select>`
+            : ''
+        }
+        <select id="audio-reciter-select" class="select" style="width:auto; min-width: 210px; padding:6px 10px; font-size:12px;">
+          ${QURAN_RECITERS.map((r) => `<option value="${r.id}" ${activeReciter === r.id ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? r.nameAr : r.nameEn)}</option>`).join('')}
+        </select>
+        <button type="button" class="btn btn-sm" data-audio-surah="${Math.max(1, s.num - 1)}" ${s.num <= 1 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'audioPrevSurah'))}</button>
+        <button type="button" class="btn btn-sm" data-audio-surah="${Math.min(114, s.num + 1)}" ${s.num >= 114 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'audioNextSurah'))}</button>
+        <select id="audio-speed-select" class="select" style="width:auto; padding:6px 8px; font-size:12px;" title="${escapeHtml(t(ui.lang, 'audioSpeedLabel'))}">
+          ${[0.75, 1, 1.25, 1.5].map((sp) => `<option value="${sp}" ${Number(ui.audioSpeed) === sp ? 'selected' : ''}>${sp}x</option>`).join('')}
+        </select>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="audio-loop-checkbox" ${ui.audioLoop ? 'checked' : ''} />
+          <span>🔁 ${escapeHtml(t(ui.lang, 'audioRepeatLabel'))}</span>
+        </label>
+      </div>
+
+      ${
+        src
+          ? `<div class="stack-sm">
+               <audio id="quran-audio-player" controls preload="metadata" ${ui.audioLoop ? 'loop' : ''} src="${escapeHtml(src.url)}" data-fallback-src="${escapeHtml(src.fallbackUrl || '')}" style="width: 100%; height: 40px;"></audio>
+               <div class="muted" style="font-size: 11.5px;" dir="ltr">${src.isLocal ? '📁 Local Offline:' : '🌐 Stream:'} ${escapeHtml(src.label)}</div>
+             </div>`
+          : `<div class="muted" style="font-size: 12.5px; padding: 8px 10px; border-radius: 8px; border: 1px dashed var(--border); background: var(--surface);">
+               ${escapeHtml(t(ui.lang, 'audioNoLocalFile'))}
+             </div>`
+      }
+    </div>
+  `;
+}
+
+function renderMushafView() {
+  const canMark = ui.authUser.role === 'teacher' || ui.authUser.role === 'supervisor';
+  const currentSurahNum = getSurahForPage(ui.mushafPage);
+  return `
+    <section class="stack-md">
+      ${renderQuranAudioBar(currentSurahNum, false)}
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'mushafTitle'))}</h2>
+            <p class="muted" style="margin: 2px 0 0;">${ui.mushaf ? `${ui.mushaf.totalSurahs} سورة · ${ui.mushaf.totalAyahs} آية · ${ui.mushaf.totalPages} صفحة` : ''}</p>
+          </div>
+          <div class="row-wrap">
+            <select id="mushaf-surah-jump" class="select" style="width:auto; padding:6px 10px; font-size:12px;">
+              ${SURAHS.map((s) => `<option value="${s.startPage}" ${ui.mushafPage >= s.startPage && ui.mushafPage <= s.endPage ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? `${s.num}. ${s.ar}` : `${s.num}. ${s.en}`)}</option>`).join('')}
+            </select>
+            <select id="mushaf-juz-jump" class="select" style="width:auto; padding:6px 10px; font-size:12px;">
+              ${JUZ_LIST.map((j) => `<option value="${j.startPage}" ${pageToJuz(ui.mushafPage) === j.num ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'juzLabel'))} ${j.num}</option>`).join('')}
+            </select>
+            <input id="mushaf-page-input" type="number" min="1" max="604" value="${ui.mushafPage}" class="input" style="width: 78px; padding:6px 8px;" />
+            <button type="button" class="btn btn-sm" id="mushaf-font-dec">A−</button>
+            <button type="button" class="btn btn-sm" id="mushaf-font-inc">A+</button>
+          </div>
+        </div>
+
+        <!-- Search Ayahs -->
+        <form id="mushaf-search-form" class="row-wrap" style="margin-bottom: 12px;">
+          <input id="mushaf-search-input" class="input" style="flex:1; min-width:200px;" value="${escapeHtml(ui.mushafSearch)}" placeholder="${escapeHtml(t(ui.lang, 'mushafSearchPlaceholder'))}" />
+          <button type="submit" class="btn btn-primary btn-sm">${escapeHtml(t(ui.lang, 'mushafSearchBtn'))}</button>
+        </form>
+
+        ${
+          ui.mushafSearch.trim().length >= 2
+            ? `<div style="border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px; background:var(--surface-subtle);">
+                 <strong style="font-size:12.5px;">${escapeHtml(t(ui.lang, 'mushafSearchResults', { count: ui.mushafResults.length }))}</strong>
+                 ${
+                   ui.mushafResults.length === 0
+                     ? `<p class="muted" style="margin:4px 0 0;">${escapeHtml(t(ui.lang, 'mushafNoResults'))}</p>`
+                     : `<div class="stack-sm" style="max-height: 200px; overflow-y:auto; margin-top:8px;">
+                          ${ui.mushafResults
+                            .map(
+                              (r) => `
+                            <button type="button" class="btn btn-sm" style="justify-content:space-between; text-align:start; white-space:normal;" data-mushaf-nav="${r.page}">
+                              <span style="font-family: serif; font-size: 15px;">${escapeHtml(r.text.slice(0, 110))}${r.text.length > 110 ? '…' : ''}</span>
+                              <span class="badge badge-good">${escapeHtml(getSurahName(r.surahNum))} : ${r.ayahNum} (ص ${r.page})</span>
+                            </button>
+                          `
+                            )
+                            .join('')}
+                        </div>`
+                 }
+               </div>`
+            : ''
+        }
+
+        ${
+          canMark
+            ? `<div class="row-wrap" style="margin-bottom: 10px; padding: 8px 12px; border-radius: 10px; background: var(--primary-soft);">
+                 <span class="muted" style="font-size: 12px; color: var(--primary); font-weight: 600;">${escapeHtml(t(ui.lang, 'mushafTapHint'))}</span>
+                 <div class="row-wrap" style="margin-inline-start: auto;">
+                   ${Object.entries(MISTAKE_WEIGHTS)
+                     .map(
+                       ([k, w]) =>
+                         `<button type="button" class="btn btn-sm ${ui.activeMistakeBrush === k ? 'btn-primary' : ''}" data-brush="${k}">${escapeHtml(t(ui.lang, `mistakes.${k}`))} (${w.toFixed(2)})</button>`
+                     )
+                     .join('')}
+                 </div>
+               </div>`
+            : ''
+        }
+      </div>
+
+      ${renderMushafPageBlock(ui.mushafPage, canMark)}
+
+      <!-- SHA-256 Quran File Verifier -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom: 8px;">
+          <div>
+            <h3 class="card-title" style="font-size: 14px;">${escapeHtml(t(ui.lang, 'mushafShaTitle'))}</h3>
+            <div class="muted" dir="ltr" style="font-family: monospace; font-size: 11.5px; word-break: break-all;">SHA-256: ${EXPECTED_QURAN_SHA256}</div>
+          </div>
+          <div>
+            <input type="file" id="quran-file-input" accept=".json,.txt" style="display:none;" />
+            <button type="button" class="btn btn-gold btn-sm" id="upload-quran-btn">${escapeHtml(t(ui.lang, 'mushafUploadBtn'))}</button>
+          </div>
+        </div>
+        ${
+          ui.shaStatus
+            ? `<div class="badge ${ui.shaStatus.matched ? 'badge-excellent' : 'badge-good'}" style="white-space:normal; word-break:break-all;">
+                 ${escapeHtml(ui.shaStatus.matched ? t(ui.lang, 'mushafShaMatched') : t(ui.lang, 'mushafShaMismatch', { hash: ui.shaStatus.sha256 }))}
+               </div>`
+            : ''
+        }
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- TEACHER VIEW (DEFAULT OWN HALAQAH + CROSS-HALAQAH SWITCHER + SUB-SECTIONS) ----------------
+
+function renderTeacherView() {
+  const scoped = getScope();
+  const isTeacher = ui.authUser.role === 'teacher';
+  const ownCircleIds = scoped.ownCircleIds || new Set();
+  const allCircles = scoped.allCircles || state.circles;
+  if (allCircles.length === 0 || state.students.length === 0) return renderEmptyStudentsCard();
+
+  const activeCircles = scoped.circles;
+  const activeCircleObj = activeCircles.length === 1 ? activeCircles[0] : null;
+  const isReadOnlyOther = isTeacher && scoped.isReadOnlyView;
+  const ownStudents = state.students.filter((s) => ownCircleIds.has(s.circleId));
+
+  // Filter displayed students by stage
+  const visibleStudents = scoped.students.filter((st) => {
+    if (ui.teacherStageFilter !== 'all' && (st.stage || 'primary') !== ui.teacherStageFilter) return false;
+    return true;
+  });
+
+  const stageCounts = {
+    all: scoped.students.length,
+    primary: scoped.students.filter((s) => (s.stage || 'primary') === 'primary').length,
+    intermediate: scoped.students.filter((s) => s.stage === 'intermediate').length,
+    secondary_uni: scoped.students.filter((s) => s.stage === 'secondary_uni').length,
+  };
+
+  const todayAtt = getTodayAttendanceMap();
+  const log = ui.logger;
+  const loggerPool = isTeacher ? ownStudents : scoped.students;
+  const selectedStudent = loggerPool.find((s) => s.id === log.studentId) || loggerPool[0] || scoped.students[0];
+
+  const draftWeighted = calcWeightedMistakes(log.mistakes);
+  const draftDensity = calcErrorDensity(draftWeighted, log.pagesRecited);
+  const draftMastery = calcMasteryScore(draftDensity);
+  const draftBand = getMasteryBand(draftMastery);
+
+  const hypotheticalSession = selectedStudent
+    ? {
+        id: '__draft__',
+        studentId: selectedStudent.id,
+        date: todayIso(),
+        type: log.type,
+        surahNum: Number(log.surahNum),
+        startPage: Number(log.startPage),
+        endPage: Number(log.endPage),
+        pagesRecited: Number(log.pagesRecited),
+        juz: pageToJuz(log.startPage),
+        mistakes: { ...log.mistakes },
+      }
+    : null;
+  const projected = selectedStudent
+    ? calcStudentAnalytics(selectedStudent, [hypotheticalSession, ...state.sessions], state.attendance)
+    : null;
+  const estLabel =
+    !projected
+      ? '—'
+      : projected.completionStatus === 'completed'
+        ? t(ui.lang, 'juzCompletedLabel')
+        : projected.estimatedCompletionDate
+          ? `${formatDate(projected.estimatedCompletionDate, ui.lang)} (${t(ui.lang, 'daysRemaining', { days: projected.estimatedDaysRemaining })})`
+          : t(ui.lang, 'insufficientData');
+
+  const recentSessions = scoped.sessions
+    .slice()
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .slice(0, 12);
+
+  // Order circles in switcher: teacher's own supervised circle(s) first, then other circles
+  const orderedCircles = isTeacher
+    ? [...allCircles.filter((c) => ownCircleIds.has(c.id)), ...allCircles.filter((c) => !ownCircleIds.has(c.id))]
+    : allCircles;
+
+  return `
+    <section class="stack-md">
+      <!-- Halaqah Selector & Sub-Sections Card -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">
+              ${escapeHtml(activeCircleObj ? getCircleName(activeCircleObj) : t(ui.lang, 'allCircles'))}
+              ${
+                isTeacher
+                  ? isReadOnlyOther
+                    ? `<span class="badge badge-needsReview" style="margin-inline-start:6px;">${escapeHtml(t(ui.lang, 'viewOnlyCircleTag'))}</span>`
+                    : `<span class="badge badge-excellent" style="margin-inline-start:6px;">${escapeHtml(t(ui.lang, 'mySupervisedCircleTag'))}</span>`
+                  : ''
+              }
+            </h2>
+            <p class="muted" style="margin: 2px 0 0;">${escapeHtml(t(ui.lang, 'dailyAttendance'))} — ${escapeHtml(formatDate(todayIso(), ui.lang))}</p>
+          </div>
+          <div class="row-wrap">
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600;">
+              <span>${escapeHtml(t(ui.lang, 'switchCircleLabel'))}</span>
+              <select id="teacher-circle-filter" class="select" style="width:auto; padding: 6px 10px; font-size: 12px;">
+                ${orderedCircles
+                  .map((c) => {
+                    const cnt = state.students.filter((s) => s.circleId === c.id).length;
+                    const tag = isTeacher ? (ownCircleIds.has(c.id) ? '★ ' : '👁 ') : '';
+                    return `<option value="${c.id}" ${ui.teacherCircleFilter === c.id ? 'selected' : ''}>${escapeHtml(tag + getCircleName(c))} (${cnt})</option>`;
+                  })
+                  .join('')}
+                <option value="all" ${ui.teacherCircleFilter === 'all' ? 'selected' : ''}>${escapeHtml((isTeacher ? '👁 ' : '') + t(ui.lang, 'allCircles'))} (${state.students.length})</option>
+              </select>
+            </label>
+            ${
+              !isReadOnlyOther
+                ? `<button class="btn btn-sm" id="mark-all-present-btn" type="button">${ICONS.check} ${escapeHtml(t(ui.lang, 'markAllPresent'))}</button>`
+                : `<button class="btn btn-primary btn-sm" id="back-to-my-circle-btn" type="button">${escapeHtml(t(ui.lang, 'backToMyCircleBtn'))}</button>`
+            }
+          </div>
+        </div>
+
+        ${
+          isReadOnlyOther
+            ? `<div style="margin-bottom: 12px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--gold); background: var(--gold-soft); font-size: 12.5px; font-weight: 600; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+                 <span>👁 ${escapeHtml(t(ui.lang, 'otherCircleBanner', { circle: activeCircleObj ? getCircleName(activeCircleObj) : t(ui.lang, 'allCircles') }))}</span>
+               </div>`
+            : ''
+        }
+
+        <!-- Sub-Section Filter Pills for Active Halaqah -->
+        <div class="row-wrap" style="margin-bottom: 14px; align-items:center;">
+          <span class="muted" style="font-size:12px; font-weight:700;">${escapeHtml(t(ui.lang, 'subSectionsLabel'))}</span>
+          <button type="button" class="btn btn-sm ${ui.teacherStageFilter === 'all' ? 'btn-primary' : ''}" data-teacher-stage-btn="all">${escapeHtml(t(ui.lang, 'allStages'))} (${stageCounts.all})</button>
+          ${STAGES.map(
+            (sg) => `<button type="button" class="btn btn-sm ${ui.teacherStageFilter === sg.id ? 'btn-primary' : ''}" data-teacher-stage-btn="${sg.id}">${escapeHtml(stageText(sg.id))} (${stageCounts[sg.id]})</button>`
+          ).join('')}
+        </div>
+
+        <!-- Students Grouped by Halaqah & Sub-Section -->
+        <div class="stack-md">
+          ${activeCircles
+            .map((circle) => {
+              const circleStudents = visibleStudents.filter((s) => s.circleId === circle.id);
+              const canEditCircle = !isTeacher || ownCircleIds.has(circle.id);
+              if (circleStudents.length === 0) return '';
+              const stagesToShow = ui.teacherStageFilter === 'all' ? STAGES : STAGES.filter((sg) => sg.id === ui.teacherStageFilter);
+              return `
+                <div style="border:1px solid var(--border); border-radius:12px; padding:12px; background:var(--surface-subtle);">
+                  <div class="row-between" style="margin-bottom:10px; flex-wrap:wrap; gap:6px;">
+                    <strong>${escapeHtml(getCircleName(circle))} <span class="muted" style="font-weight:500;">(${escapeHtml(getTeacherName(circle))})</span></strong>
+                    <div class="row-wrap">
+                      ${STAGES.map((sg) => {
+                        const c = state.students.filter((s) => s.circleId === circle.id && (s.stage || 'primary') === sg.id).length;
+                        return `<span class="stage-pill stage-pill-${sg.id}">${escapeHtml(stageText(sg.id))}: ${c}</span>`;
+                      }).join('')}
+                    </div>
+                  </div>
+                  <div class="stack-sm">
+                    ${stagesToShow
+                      .map((sg) => {
+                        const subStudents = circleStudents.filter((s) => (s.stage || 'primary') === sg.id);
+                        if (subStudents.length === 0) return '';
+                        return `
+                          <div>
+                            <div style="font-size:12px; font-weight:700; margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+                              ${stageBadge(sg.id)}
+                              <span class="muted">(${subStudents.length} ${escapeHtml(t(ui.lang, 'studentsCountUnit'))})</span>
+                            </div>
+                            <div class="attendance-grid">
+                              ${subStudents
+                                .map((st) => {
+                                  const status = todayAtt[st.id] || 'present';
+                                  const an = calcStudentAnalytics(st, state.sessions, state.attendance);
+                                  return `
+                                    <div class="att-row">
+                                      <div style="min-width:0;">
+                                        <div class="att-name" title="${escapeHtml(getStudentName(st))}">${escapeHtml(getStudentName(st))}</div>
+                                        <div class="muted" style="font-size:11.5px;">${escapeHtml(t(ui.lang, 'juzLabel'))} ${an.activeJuz.num} · ${an.overallMasteryScore}%</div>
+                                      </div>
+                                      ${
+                                        canEditCircle
+                                          ? `<button class="att-btn att-${status}" data-att-student="${st.id}" type="button">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</button>`
+                                          : `<div class="row-wrap" style="gap:4px;">
+                                               <button type="button" class="btn btn-sm" data-goto-student="${st.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
+                                               <button type="button" class="btn btn-sm" data-goto-parent="${st.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
+                                             </div>`
+                                      }
+                                    </div>
+                                  `;
+                                })
+                                .join('')}
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+
+      ${
+        !isReadOnlyOther && selectedStudent
+          ? `
+      <div class="grid-teacher">
+        <form class="card" id="recitation-form">
+          <div class="card-header">
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'logRecitation'))}</h2>
+            <div class="row-wrap">
+              <button type="button" class="btn btn-gold btn-sm" id="toggle-logger-mushaf-btn">
+                ${escapeHtml(ui.showLoggerMushaf ? t(ui.lang, 'mushafHideInLogger') : t(ui.lang, 'mushafOpenInLogger'))}
+              </button>
+              <span class="badge badge-${draftBand}">${escapeHtml(t(ui.lang, `statusBands.${draftBand}`))}</span>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="log-student">${escapeHtml(t(ui.lang, 'studentLabel'))}</label>
+              <select id="log-student" class="select">
+                ${loggerPool
+                  .map(
+                    (st) =>
+                      `<option value="${st.id}" ${st.id === log.studentId ? 'selected' : ''}>${escapeHtml(getStudentName(st))} (${escapeHtml(stageText(st.stage))} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${st.currentJuz})</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="log-type">${escapeHtml(t(ui.lang, 'sessionType'))}</label>
+              <select id="log-type" class="select">
+                ${['hifz', 'murajaah_near', 'murajaah_far'].map((tp) => `<option value="${tp}" ${tp === log.type ? 'selected' : ''}>${escapeHtml(t(ui.lang, `types.${tp}`))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-field full">
+              <label for="log-surah">${escapeHtml(t(ui.lang, 'surahLabel'))}</label>
+              <select id="log-surah" class="select">
+                ${SURAHS.map(
+                  (s) =>
+                    `<option value="${s.num}" ${s.num === Number(log.surahNum) ? 'selected' : ''}>${escapeHtml(
+                      ui.lang === 'ar' ? `${s.num}. سورة ${s.ar} (ص ${s.startPage}–${s.endPage} · ج ${s.juz})` : `${s.num}. Surah ${s.en} (p. ${s.startPage}–${s.endPage} · Juz ${s.juz})`
+                    )}</option>`
+                ).join('')}
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="log-start-page">${escapeHtml(t(ui.lang, 'startPage'))}</label>
+              <input id="log-start-page" class="input" type="number" min="1" max="604" value="${log.startPage}" />
+            </div>
+            <div class="form-field">
+              <label for="log-end-page">${escapeHtml(t(ui.lang, 'endPage'))}</label>
+              <input id="log-end-page" class="input" type="number" min="1" max="604" value="${log.endPage}" />
+            </div>
+            <div class="form-field full">
+              <label for="log-pages">${escapeHtml(t(ui.lang, 'pagesRecited'))} (${escapeHtml(t(ui.lang, 'juzLabel'))} ${pageToJuz(log.startPage)})</label>
+              <input id="log-pages" class="input" type="number" step="0.25" min="0.25" max="25" value="${log.pagesRecited}" />
+            </div>
+          </div>
+
+          <div style="margin-top: 14px;">
+            <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'weightedMistakesTitle'))}</strong>
+            <div class="mistakes-grid">
+              ${Object.entries(MISTAKE_WEIGHTS)
+                .map(
+                  ([key, weight]) => `
+                <div class="mistake-box">
+                  <div class="mistake-meta">
+                    <div class="mistake-name">${escapeHtml(t(ui.lang, `mistakes.${key}`))}</div>
+                    <div class="mistake-weight">${escapeHtml(t(ui.lang, 'mistakeWeightLabel'))}: ${weight.toFixed(2)}</div>
+                  </div>
+                  <div class="stepper">
+                    <button type="button" class="stepper-btn" data-mistake="${key}" data-delta="-1">−</button>
+                    <span class="stepper-val" id="val-${key}">${log.mistakes[key]}</span>
+                    <button type="button" class="stepper-btn" data-mistake="${key}" data-delta="1">+</button>
+                  </div>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          ${
+            ui.showLoggerMushaf
+              ? `<div style="margin-top: 12px;" class="stack-sm">
+                   ${renderQuranAudioBar(log.surahNum, true)}
+                   <div class="row-wrap" style="justify-content:space-between; background: var(--primary-soft); padding: 8px 10px; border-radius: 10px;">
+                     <span style="font-size: 12px; font-weight: 600; color: var(--primary);">${escapeHtml(t(ui.lang, 'mushafTapHint'))}</span>
+                     <div class="row-wrap">
+                       ${Object.entries(MISTAKE_WEIGHTS)
+                         .map(([k, w]) => `<button type="button" class="btn btn-sm ${ui.activeMistakeBrush === k ? 'btn-primary' : ''}" data-brush="${k}">${escapeHtml(t(ui.lang, `mistakes.${k}`))} (${w.toFixed(2)})</button>`)
+                         .join('')}
+                     </div>
+                   </div>
+                   ${renderMushafPageBlock(log.startPage, true)}
+                 </div>`
+              : ''
+          }
+
+          <div class="live-panel">
+            <div class="row-wrap" style="justify-content: space-between;">
+              <strong style="font-size: 13px; color: var(--primary);">${escapeHtml(t(ui.lang, 'liveCalculation'))}</strong>
+              <span class="muted">${escapeHtml(t(ui.lang, 'weightedTotal'))}: <strong>${draftWeighted.toFixed(2)}</strong></span>
+            </div>
+            <div class="live-metrics">
+              <div class="live-metric"><div class="lbl">${escapeHtml(t(ui.lang, 'masteryScore'))}</div><div class="val">${draftMastery}%</div></div>
+              <div class="live-metric"><div class="lbl">${escapeHtml(t(ui.lang, 'errorDensity'))}</div><div class="val">${draftDensity} <span class="muted" style="font-size:12px;">${escapeHtml(t(ui.lang, 'perPage'))}</span></div></div>
+              <div class="live-metric"><div class="lbl">${escapeHtml(t(ui.lang, 'weeklyPace'))}</div><div class="val">${projected.weeklyPace} <span class="muted" style="font-size:12px;">${escapeHtml(t(ui.lang, 'pagesPerWeek'))}</span></div></div>
+            </div>
+            <div class="muted" style="margin-top: 10px;">
+              <strong>${escapeHtml(t(ui.lang, 'estJuzCompletion'))} (${escapeHtml(t(ui.lang, 'juzLabel'))} ${projected.activeJuz.num}):</strong>
+              ${escapeHtml(estLabel)} · ${escapeHtml(t(ui.lang, 'remainingPages'))}: ${projected.activeJuz.pagesRemaining} ${escapeHtml(t(ui.lang, 'pagesUnit'))}
+            </div>
+          </div>
+
+          <div class="form-field" style="margin-top: 12px;">
+            <label for="log-notes">${escapeHtml(t(ui.lang, 'notesLabel'))}</label>
+            <textarea id="log-notes" class="textarea" rows="2" placeholder="${escapeHtml(t(ui.lang, 'notesPlaceholder'))}">${escapeHtml(log.notes)}</textarea>
+          </div>
+
+          <div class="row-wrap" style="margin-top: 14px; justify-content: flex-end;">
+            <button type="submit" class="btn btn-primary" id="save-recitation-btn">${ICONS.check} ${escapeHtml(t(ui.lang, 'saveRecitation'))}</button>
+          </div>
+        </form>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'recentLogs'))}</h2>
+            <span class="muted">${scoped.sessions.length} ${escapeHtml(t(ui.lang, 'sessionsLogged'))}</span>
+          </div>
+          <div class="stack-sm">
+            ${
+              recentSessions.length === 0
+                ? `<p class="muted">${escapeHtml(t(ui.lang, 'noLogs'))}</p>`
+                : recentSessions
+                    .map((s) => {
+                      const st = state.students.find((x) => x.id === s.studentId);
+                      const m = calcSessionMetrics(s);
+                      const band = getMasteryBand(m.masteryScore);
+                      return `
+                        <div style="border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--surface-subtle);">
+                          <div class="row-wrap" style="justify-content: space-between; margin-bottom: 4px;">
+                            <strong>${st ? escapeHtml(getStudentName(st)) : ''}</strong>
+                            <div class="row-wrap">
+                              <span class="badge badge-${band}">${m.masteryScore}%</span>
+                              <span class="badge ${s.syncStatus === 'queued' ? 'badge-queued' : 'badge-synced'}">${escapeHtml(s.syncStatus === 'queued' ? t(ui.lang, 'queuedBadge') : t(ui.lang, 'syncedBadge'))}</span>
+                            </div>
+                          </div>
+                          <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} (${escapeHtml(t(ui.lang, 'juzLabel'))} ${m.juz})</div>
+                          <div class="row-wrap" style="justify-content: space-between; margin-top: 6px; font-size: 12px;">
+                            <span class="muted">${escapeHtml(formatDate(s.date, ui.lang))} · ${escapeHtml(t(ui.lang, 'errorDensity'))}: <strong>${m.errorDensity}</strong></span>
+                            <button type="button" class="btn-danger-ghost" data-delete-session="${s.id}">${escapeHtml(t(ui.lang, 'deleteSession'))}</button>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')
+            }
+          </div>
+        </div>
+      </div>`
+          : `<div class="card">
+               <div class="card-header">
+                 <h2 class="card-title">${escapeHtml(t(ui.lang, 'recentLogs'))}</h2>
+                 <span class="muted">${scoped.sessions.length} ${escapeHtml(t(ui.lang, 'sessionsLogged'))}</span>
+               </div>
+               <div class="stack-sm">
+                 ${
+                   recentSessions.length === 0
+                     ? `<p class="muted">${escapeHtml(t(ui.lang, 'noLogs'))}</p>`
+                     : recentSessions
+                         .map((s) => {
+                           const st = state.students.find((x) => x.id === s.studentId);
+                           const m = calcSessionMetrics(s);
+                           const band = getMasteryBand(m.masteryScore);
+                           return `
+                             <div style="border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--surface-subtle);">
+                               <div class="row-wrap" style="justify-content: space-between; margin-bottom: 4px;">
+                                 <strong>${st ? escapeHtml(getStudentName(st)) : ''} ${st ? stageBadge(st.stage) : ''}</strong>
+                                 <span class="badge badge-${band}">${m.masteryScore}%</span>
+                               </div>
+                               <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} · ${escapeHtml(formatDate(s.date, ui.lang))}</div>
+                             </div>
+                           `;
+                         })
+                         .join('')
+                 }
+               </div>
+             </div>`
+      }
+    </section>
+  `;
+}
+
+// ---------------- SUPERVISOR VIEW ----------------
+
+function renderSupervisorView() {
+  const summary = calcCircleSummary(state.students, state.sessions, state.attendance);
+  const maxWeighted = Math.max(1, summary.circleWeighted.memoryGap, summary.circleWeighted.linkage, summary.circleWeighted.tajweed, summary.circleWeighted.selfCorrection);
+
+  const filtered = summary.perStudent.filter(({ student, analytics }) => {
+    const q = ui.supervisorSearch.trim().toLowerCase();
+    if (q && !student.nameAr.toLowerCase().includes(q) && !student.nameEn.toLowerCase().includes(q)) return false;
+    if (ui.supervisorCircleFilter !== 'all' && student.circleId !== ui.supervisorCircleFilter) return false;
+    if (ui.supervisorStageFilter !== 'all' && (student.stage || 'primary') !== ui.supervisorStageFilter) return false;
+    if (ui.supervisorFilter === 'excelling') return analytics.overallMasteryScore >= 90;
+    if (ui.supervisorFilter === 'at_risk') return analytics.isAtRisk;
+    return true;
+  });
+
+  const barColors = { memoryGap: '#be123c', linkage: '#d97706', tajweed: '#0f6e56', selfCorrection: '#4f46e5' };
+  const archived = state.archivedStudents || [];
+
+  return `
+    <section class="stack-md">
+      <div class="kpi-grid">
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'totalStudents'))}</div><div class="kpi-value">${summary.studentsCount}</div><div class="kpi-sub">${state.circles.length} ${escapeHtml(t(ui.lang, 'circlesCountUnit'))} · ${state.teachers.length} ${escapeHtml(t(ui.lang, 'teachersSection'))}</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'avgMastery'))}</div><div class="kpi-value" style="color: var(--primary);">${summary.avgMastery}%</div><div class="kpi-sub">${escapeHtml(t(ui.lang, `statusBands.${getMasteryBand(summary.avgMastery)}`))}</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'avgErrorDensity'))}</div><div class="kpi-value">${summary.avgErrorDensity}</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'perPage'))}</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'avgPace'))}</div><div class="kpi-value">${summary.avgWeeklyPace}</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'pagesPerWeek'))}</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'avgAttendance'))}</div><div class="kpi-value">${summary.avgAttendance}%</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'atRiskStudents'))}: ${summary.atRiskCount}</div></div>
+      </div>
+
+      <!-- Circles (3 Stages) & Teachers (with Login Info) -->
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'circlesSection'))} (${state.circles.length})</h2>
+            <button type="button" class="btn btn-primary btn-sm" id="open-add-circle-btn">+ ${escapeHtml(t(ui.lang, 'addCircleBtn'))}</button>
+          </div>
+          <div class="stack-sm">
+            ${state.circles
+              .map((c) => {
+                const sts = state.students.filter((s) => s.circleId === c.id);
+                const c1 = sts.filter((s) => (s.stage || 'primary') === 'primary').length;
+                const c2 = sts.filter((s) => s.stage === 'intermediate').length;
+                const c3 = sts.filter((s) => s.stage === 'secondary_uni').length;
+                return `
+                  <div style="border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-subtle);">
+                    <div class="row-wrap" style="justify-content: space-between;">
+                      <div style="min-width: 0;">
+                        <div style="font-weight: 700; font-size: 13px;">${escapeHtml(getCircleName(c))}</div>
+                        <div class="muted">${escapeHtml(t(ui.lang, 'teacherNameLabel'))}: ${escapeHtml(getTeacherName(c))} · ${sts.length} ${escapeHtml(t(ui.lang, 'studentsCountUnit'))}</div>
+                      </div>
+                      <div class="row-wrap" style="flex-shrink: 0;">
+                        <button type="button" class="btn btn-sm" data-edit-circle="${c.id}">${escapeHtml(t(ui.lang, 'editBtn'))}</button>
+                        <button type="button" class="btn-danger-ghost" data-del-circle="${c.id}">${escapeHtml(t(ui.lang, 'deleteBtn'))}</button>
+                      </div>
+                    </div>
+                    <div class="row-wrap" style="margin-top: 8px; gap: 6px;">
+                      <span class="badge stage-pill-primary">${escapeHtml(stageText('primary'))}: ${c1}</span>
+                      <span class="badge stage-pill-intermediate">${escapeHtml(stageText('intermediate'))}: ${c2}</span>
+                      <span class="badge stage-pill-secondary_uni">${escapeHtml(stageText('secondary_uni'))}: ${c3}</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'teachersSection'))} (${state.teachers.length})</h2>
+            <button type="button" class="btn btn-primary btn-sm" id="open-add-teacher-btn">+ ${escapeHtml(t(ui.lang, 'addTeacherBtn'))}</button>
+          </div>
+          <div class="stack-sm">
+            ${state.teachers
+              .map((tr) => {
+                const cCount = state.circles.filter((c) => c.teacherId === tr.id).length;
+                return `
+                  <div style="border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-subtle); display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                    <div style="min-width: 0;">
+                      <div style="font-weight: 700; font-size: 13px;">${escapeHtml(ui.lang === 'ar' ? tr.nameAr : tr.nameEn)}</div>
+                      <div class="muted">${cCount} ${escapeHtml(t(ui.lang, 'circlesCountUnit'))}${tr.specialty ? ` · ${escapeHtml(tr.specialty)}` : ''}</div>
+                      <div class="muted" style="font-family:monospace; font-size:11.5px; margin-top:2px;" dir="ltr">${escapeHtml(t(ui.lang, 'loginInfoBadge'))}: ${escapeHtml(tr.username)} / ${escapeHtml(tr.password)}</div>
+                    </div>
+                    <div class="row-wrap" style="flex-shrink: 0;">
+                      <button type="button" class="btn btn-sm" data-edit-teacher="${tr.id}">${escapeHtml(t(ui.lang, 'editBtn'))}</button>
+                      <button type="button" class="btn-danger-ghost" data-del-teacher="${tr.id}">${escapeHtml(t(ui.lang, 'deleteBtn'))}</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+
+      <!-- Excel Import/Export & Mistake Breakdown -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">${escapeHtml(t(ui.lang, 'mistakeDistribution'))}</h2>
+          <div class="row-wrap">
+            <input type="file" id="excel-file-input" accept=".xlsx,.csv,.tsv,.txt,.json" style="display:none;" />
+            <button type="button" class="btn btn-gold btn-sm" id="import-excel-btn">↑ ${escapeHtml(t(ui.lang, 'importExcelBtn'))}</button>
+            <button type="button" class="btn btn-sm" id="paste-import-btn">📋 ${escapeHtml(t(ui.lang, 'pasteImportBtn'))}</button>
+            <button type="button" class="btn btn-sm" id="download-template-btn">${escapeHtml(t(ui.lang, 'downloadTemplateBtn'))}</button>
+            <button type="button" class="btn btn-primary btn-sm" id="export-excel-btn">↓ ${escapeHtml(t(ui.lang, 'exportExcelBtn'))}</button>
+            <button type="button" class="btn btn-sm" id="export-backup-json-btn">↓ ${escapeHtml(t(ui.lang, 'exportBackupJsonBtn'))}</button>
+            <button type="button" class="btn btn-sm" id="export-csv-btn">${escapeHtml(t(ui.lang, 'exportCsvBtn'))}</button>
+            <button type="button" class="btn btn-sm" id="reset-demo-btn">${escapeHtml(t(ui.lang, 'resetDemoBtn'))}</button>
+            <button type="button" class="btn btn-primary btn-sm" id="open-add-student-btn">+ ${escapeHtml(t(ui.lang, 'addStudentBtn'))}</button>
+          </div>
+        </div>
+        ${Object.keys(MISTAKE_WEIGHTS)
+          .map((key) => {
+            const wt = summary.circleWeighted[key], cnt = summary.circleMistakes[key], pct = Math.round((wt / maxWeighted) * 100);
+            return `<div class="bar-row"><span style="font-size: 13px; font-weight: 600;">${escapeHtml(t(ui.lang, `mistakes.${key}`))}</span><div class="bar-track"><div class="bar-fill" style="width: ${pct}%; background: ${barColors[key]};"></div></div><span class="muted" style="text-align: end; font-variant-numeric: tabular-nums;">${wt.toFixed(2)} (${cnt})</span></div>`;
+          })
+          .join('')}
+      </div>
+
+      <!-- Student Table -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">${escapeHtml(t(ui.lang, 'studentPerformanceTable'))}</h2>
+          <div class="row-wrap">
+            <input type="search" id="sup-search" class="input" style="width: 190px; padding: 6px 10px;" placeholder="${escapeHtml(t(ui.lang, 'searchStudents'))}" value="${escapeHtml(ui.supervisorSearch)}" />
+            <select id="sup-circle-filter" class="select" style="width: auto; padding: 6px 10px; font-size: 12px;">
+              <option value="all">${escapeHtml(t(ui.lang, 'allCircles'))}</option>
+              ${state.circles.map((c) => `<option value="${c.id}" ${ui.supervisorCircleFilter === c.id ? 'selected' : ''}>${escapeHtml(getCircleName(c))}</option>`).join('')}
+            </select>
+            <select id="sup-stage-filter" class="select" style="width: auto; padding: 6px 10px; font-size: 12px;">
+              <option value="all">${escapeHtml(t(ui.lang, 'allStages'))}</option>
+              ${STAGES.map((st) => `<option value="${st.id}" ${ui.supervisorStageFilter === st.id ? 'selected' : ''}>${escapeHtml(stageText(st.id))}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-sm ${ui.supervisorFilter === 'all' ? 'btn-primary' : ''}" data-sup-filter="all">${escapeHtml(t(ui.lang, 'filterAll'))}</button>
+            <button type="button" class="btn btn-sm ${ui.supervisorFilter === 'excelling' ? 'btn-primary' : ''}" data-sup-filter="excelling">${escapeHtml(t(ui.lang, 'filterExcelling'))}</button>
+            <button type="button" class="btn btn-sm ${ui.supervisorFilter === 'at_risk' ? 'btn-primary' : ''}" data-sup-filter="at_risk">${escapeHtml(t(ui.lang, 'filterAtRisk'))}</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>${escapeHtml(t(ui.lang, 'colStudent'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colCircle'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'stageLabel'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colActiveJuz'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colMastery'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colDensity'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colPace'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colEstDate'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colAttendance'))}</th>
+                <th>${escapeHtml(t(ui.lang, 'colActions'))}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered
+                .map(({ student, analytics }) => {
+                  const circle = getCircle(student.circleId);
+                  const estText = analytics.completionStatus === 'completed' ? t(ui.lang, 'juzCompletedLabel') : analytics.estimatedCompletionDate ? formatDate(analytics.estimatedCompletionDate, ui.lang) : '—';
+                  return `
+                    <tr>
+                      <td><strong>${escapeHtml(getStudentName(student))}</strong><div class="muted" style="font-family:monospace; font-size:11px;" dir="ltr">${escapeHtml(student.username)} / ${escapeHtml(student.password)}</div></td>
+                      <td class="muted">${escapeHtml(getCircleName(circle))}</td>
+                      <td>${stageBadge(student.stage)}</td>
+                      <td>${escapeHtml(t(ui.lang, 'juzLabel'))} ${analytics.activeJuz.num} (${analytics.activeJuz.percent}%)</td>
+                      <td><span class="badge badge-${analytics.masteryBand}">${analytics.overallMasteryScore}%</span></td>
+                      <td>${analytics.overallErrorDensity}</td>
+                      <td>${analytics.weeklyPace} ${escapeHtml(t(ui.lang, 'pagesPerWeek'))}</td>
+                      <td>${escapeHtml(estText)}</td>
+                      <td>${analytics.attendanceRate}%</td>
+                      <td>
+                        <div class="row-wrap">
+                          <button type="button" class="btn btn-sm" data-goto-student="${student.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
+                          <button type="button" class="btn btn-gold btn-sm" data-goto-parent="${student.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
+                          <button type="button" class="btn btn-sm" data-edit-student="${student.id}">${escapeHtml(t(ui.lang, 'editBtn'))}</button>
+                          <button type="button" class="btn-danger-ghost" data-del-student="${student.id}">${escapeHtml(t(ui.lang, 'deleteBtn'))}</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Deleted Students Archive -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">${escapeHtml(t(ui.lang, 'archiveSectionTitle'))} (${archived.length})</h2>
+          ${archived.length > 0 ? `<div class="row-wrap"><button type="button" class="btn btn-sm" id="export-archive-excel-btn">↓ ${escapeHtml(t(ui.lang, 'exportArchiveExcelBtn'))}</button><button type="button" class="btn btn-sm" id="export-archive-json-btn">↓ ${escapeHtml(t(ui.lang, 'exportArchiveJsonBtn'))}</button></div>` : ''}
+        </div>
+        ${
+          archived.length === 0
+            ? `<p class="muted" style="margin:0;">${escapeHtml(t(ui.lang, 'archiveEmpty'))}</p>`
+            : `<div class="stack-sm">
+                ${archived
+                  .map(
+                    (arch) => `
+                  <div style="border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; background: var(--surface-subtle); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;">
+                    <div>
+                      <strong>${escapeHtml(ui.lang === 'ar' ? arch.student.nameAr : arch.student.nameEn)}</strong>
+                      ${stageBadge(arch.student.stage)}
+                      <div class="muted" style="margin-top: 2px;">
+                        ${escapeHtml(ui.lang === 'ar' ? arch.circleNameAr : arch.circleNameEn)} ·
+                        ${escapeHtml(t(ui.lang, 'archivedOnLabel'))}: ${escapeHtml(formatDate((arch.archivedAt || '').slice(0, 10), ui.lang))} ·
+                        ${(arch.sessions || []).length} ${escapeHtml(t(ui.lang, 'sessionsLogged'))} ·
+                        ${escapeHtml(t(ui.lang, 'masteryScore'))}: ${arch.summary?.overallMasteryScore ?? 0}%
+                        ${arch.reason ? ` · ${escapeHtml(t(ui.lang, 'archiveReasonCol'))}: ${escapeHtml(arch.reason)}` : ''}
+                      </div>
+                    </div>
+                    <div class="row-wrap">
+                      <button type="button" class="btn btn-sm" data-review-archive="${arch.archiveId}">${escapeHtml(t(ui.lang, 'reviewArchiveBtn'))}</button>
+                      <button type="button" class="btn btn-primary btn-sm" data-restore-archive="${arch.archiveId}">${escapeHtml(t(ui.lang, 'restoreStudentBtn'))}</button>
+                      <button type="button" class="btn-danger-ghost" data-purge-archive="${arch.archiveId}">${escapeHtml(t(ui.lang, 'permanentDeleteBtn'))}</button>
+                    </div>
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>`
+        }
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- STUDENT & PARENT VIEWS ----------------
+
+function renderStudentView() {
+  const scoped = getScope();
+  if (scoped.students.length === 0) return renderEmptyStudentsCard();
+  const student = scoped.students.find((s) => s.id === ui.selectedStudentId) || scoped.students[0];
+  const analytics = calcStudentAnalytics(student, state.sessions, state.attendance);
+  const estLabel =
+    analytics.completionStatus === 'completed'
+      ? t(ui.lang, 'juzCompletedLabel')
+      : analytics.estimatedCompletionDate
+        ? `${formatDate(analytics.estimatedCompletionDate, ui.lang)} (${t(ui.lang, 'daysRemaining', { days: analytics.estimatedDaysRemaining })})`
+        : t(ui.lang, 'insufficientData');
+
+  const activeJuzSurahs = getSurahsInJuz(analytics.activeJuz.num);
+  const studentSurahNum = ui.studentAudioSurah || analytics.sessions[0]?.surahNum || activeJuzSurahs[0]?.num || 1;
+
+  return `
+    <section class="stack-md">
+      <div class="card">
+        <div class="card-header" style="margin-bottom: 0;">
+          <div>
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'studentPortalTitle'))}</h2>
+            <div class="row-wrap" style="margin-top:4px;"><span class="muted">${escapeHtml(getCircleName(getCircle(student.circleId)))}</span> ${stageBadge(student.stage)}</div>
+          </div>
+          ${
+            scoped.students.length > 1
+              ? `<div class="row-wrap">
+                   <label for="student-view-select" class="muted">${escapeHtml(t(ui.lang, 'selectStudentView'))}</label>
+                   <select id="student-view-select" class="select" style="width: auto; min-width: 210px;">
+                     ${scoped.students.map((st) => `<option value="${st.id}" ${st.id === student.id ? 'selected' : ''}>${escapeHtml(getStudentName(st))}</option>`).join('')}
+                   </select>
+                 </div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      ${renderQuranAudioBar(studentSurahNum, false, true)}
+
+      <div class="kpi-grid">
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'pointsLabel'))}</div><div class="kpi-value" style="color: var(--gold);">${analytics.points.toLocaleString()}</div><div class="kpi-sub">${analytics.unlockedBadgesCount} / ${analytics.badges.length} ${escapeHtml(t(ui.lang, 'unlocked'))}</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'completedJuzLabel'))}</div><div class="kpi-value" style="color: var(--primary);">${analytics.completedJuzCount} / 30</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'juzLabel'))} ${analytics.activeJuz.num}: ${analytics.activeJuz.percent}%</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'masteryScore'))}</div><div class="kpi-value">${analytics.overallMasteryScore}%</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'errorDensity'))}: ${analytics.overallErrorDensity} ${escapeHtml(t(ui.lang, 'perPage'))}</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'estJuzCompletion'))}</div><div class="kpi-value" style="font-size: 16px;">${escapeHtml(estLabel)}</div><div class="kpi-sub">${analytics.weeklyPace} ${escapeHtml(t(ui.lang, 'pagesPerWeek'))}</div></div>
+        <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'streakLabel'))}</div><div class="kpi-value">${analytics.streak}</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'avgAttendance'))}: ${analytics.attendanceRate}%</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">${escapeHtml(t(ui.lang, 'juzMapTitle'))}</h2></div>
+        <div class="juz-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background: var(--primary);"></span>${escapeHtml(t(ui.lang, 'juzStatus.mastered'))}</span>
+          <span class="legend-item"><span class="legend-swatch" style="background: var(--gold);"></span>${escapeHtml(t(ui.lang, 'juzStatus.in_progress'))}</span>
+          <span class="legend-item"><span class="legend-swatch" style="background: var(--warning);"></span>${escapeHtml(t(ui.lang, 'juzStatus.completed_review'))}</span>
+          <span class="legend-item"><span class="legend-swatch" style="background: var(--border-strong);"></span>${escapeHtml(t(ui.lang, 'juzStatus.not_started'))}</span>
+        </div>
+        <div class="juz-grid">
+          ${analytics.juzMap
+            .map(
+              (j) => `
+            <button type="button" class="juz-tile status-${j.status}" data-open-juz="${j.num}">
+              <div class="juz-num"><span>${escapeHtml(t(ui.lang, 'juzLabel'))} ${j.num}</span><span>${j.percent}%</span></div>
+              <div class="juz-name">${escapeHtml(ui.lang === 'ar' ? j.ar : j.en)}</div>
+              <div class="progress-bar"><div class="progress-fill" style="width: ${j.percent}%;"></div></div>
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">${escapeHtml(t(ui.lang, 'badgesTitle'))}</h2><span class="muted">${analytics.unlockedBadgesCount} / ${analytics.badges.length}</span></div>
+        <div class="badges-grid">
+          ${analytics.badges
+            .map(
+              (b) => `
+            <div class="achievement-card ${b.unlocked ? 'unlocked' : ''}">
+              <div class="ach-icon">${ICONS.award}</div>
+              <div style="min-width: 0; flex: 1;">
+                <div style="font-weight: 700; font-size: 13px;">${escapeHtml(t(ui.lang, `badges.${b.id}.name`))}</div>
+                <div class="muted" style="font-size: 12px;">${escapeHtml(t(ui.lang, `badges.${b.id}.desc`))}</div>
+                <div style="margin-top: 6px; font-size: 12px; font-weight: 600; color: ${b.unlocked ? 'var(--primary)' : 'var(--text-muted)'};">${b.unlocked ? escapeHtml(t(ui.lang, 'unlocked')) : `${b.progress}${b.unit || ''} / ${b.target}${b.unit || ''}`}</div>
+              </div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderParentCardMarkup(snapshot, isStandaloneReadOnly) {
+  const s = snapshot.s, m = snapshot.m;
+  const studentName = ui.lang === 'ar' ? s.nAr : s.nEn;
+  const circleName = ui.lang === 'ar' ? s.cAr : s.cEn;
+  const teacherName = ui.lang === 'ar' ? s.tAr : s.tEn;
+  const band = getMasteryBand(m.ms);
+  const estLabel = m.cs === 'completed' ? t(ui.lang, 'juzCompletedLabel') : m.est ? `${formatDate(m.est, ui.lang)} (${t(ui.lang, 'daysRemaining', { days: m.edr })})` : t(ui.lang, 'insufficientData');
+
+  return `
+    <article class="parent-card-frame">
+      <div class="parent-card-banner">
+        <div>
+          <span style="display:inline-block; font-size:12px; background: rgba(255,255,255,0.18); padding: 3px 10px; border-radius: 999px; margin-bottom: 6px;">${escapeHtml(t(ui.lang, 'readOnlyBadge'))}</span>
+          <h2 style="margin: 0; font-size: 21px;">${escapeHtml(studentName)}</h2>
+          <div style="font-size: 13px; opacity: 0.92; margin-top: 3px;">${escapeHtml(circleName)} · ${escapeHtml(t(ui.lang, 'teacherNameLabel'))}: ${escapeHtml(teacherName)}</div>
+        </div>
+        <div style="text-align: end;">
+          <div style="font-size: 12px; opacity: 0.85;">${escapeHtml(t(ui.lang, 'generatedOn'))}</div>
+          <div style="font-weight: 700;">${escapeHtml(formatDate(snapshot.g, ui.lang))}</div>
+          ${
+            isStandaloneReadOnly
+              ? `<div class="row-wrap no-print" style="margin-top: 8px; justify-content: flex-end;">
+                   <button type="button" class="btn btn-sm" id="lang-toggle-btn">${escapeHtml(t(ui.lang, 'langToggle'))}</button>
+                   <button type="button" class="btn btn-sm" id="print-card-btn">${ICONS.printer} ${escapeHtml(t(ui.lang, 'printCard'))}</button>
+                   <button type="button" class="btn btn-gold btn-sm" id="exit-readonly-btn">${escapeHtml(t(ui.lang, 'backToApp'))}</button>
+                 </div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="parent-card-body stack-md">
+        <div class="kpi-grid" style="margin-bottom: 0;">
+          <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'masteryScore'))}</div><div class="kpi-value" style="color: var(--primary);">${m.ms}%</div><div class="kpi-sub"><span class="badge badge-${band}">${escapeHtml(t(ui.lang, `statusBands.${band}`))}</span></div></div>
+          <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'errorDensity'))}</div><div class="kpi-value">${m.ed}</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'perPage'))}</div></div>
+          <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'weeklyPace'))}</div><div class="kpi-value">${m.wp}</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'pagesPerWeek'))}</div></div>
+          <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'estJuzCompletion'))}</div><div class="kpi-value" style="font-size: 15px;">${escapeHtml(estLabel)}</div><div class="kpi-sub">${escapeHtml(t(ui.lang, 'juzLabel'))} ${s.cj} (${s.cp}/${s.ct} ${escapeHtml(t(ui.lang, 'pagesUnit'))})</div></div>
+        </div>
+        <div style="background: var(--gold-soft); border: 1px solid var(--border-strong); border-radius: 12px; padding: 13px 15px;">
+          <strong style="font-size: 13px; color: var(--gold);">${escapeHtml(t(ui.lang, 'parentGuidanceTitle'))}</strong>
+          <p style="margin: 4px 0 0; font-size: 13px;">${escapeHtml(t(ui.lang, `guidance.${m.tm || 'none'}`))}</p>
+        </div>
+        <div>
+          <div class="row-wrap" style="justify-content: space-between; margin-bottom: 8px;">
+            <strong style="font-size: 14px;">${escapeHtml(t(ui.lang, 'juzOverviewParent'))}</strong>
+            <span class="muted">${m.cjc}/30 ${escapeHtml(t(ui.lang, 'completedJuzLabel'))} · ${m.pts.toLocaleString()} ${escapeHtml(t(ui.lang, 'pointsLabel'))} · ${escapeHtml(t(ui.lang, 'avgAttendance'))}: ${m.ar}%</span>
+          </div>
+          <div class="mini-juz-strip">${snapshot.jm.split('').map((code, idx) => `<div class="mini-juz-cell ${code}" title="${escapeHtml(t(ui.lang, 'juzLabel'))} ${idx + 1}">${idx + 1}</div>`).join('')}</div>
+        </div>
+        ${snapshot.bd && snapshot.bd.length > 0 ? `<div><strong style="font-size: 14px; display: block; margin-bottom: 8px;">${escapeHtml(t(ui.lang, 'badgesTitle'))}</strong><div class="row-wrap">${snapshot.bd.map((id) => `<span class="badge" style="background: var(--gold-soft); color: var(--gold); border: 1px solid var(--border-strong);">${ICONS.award} ${escapeHtml(t(ui.lang, `badges.${id}.name`))}</span>`).join('')}</div></div>` : ''}
+        <div>
+          <strong style="font-size: 14px; display: block; margin-bottom: 8px;">${escapeHtml(t(ui.lang, 'recentRecitationsParent'))}</strong>
+          <div class="stack-sm">
+            ${(snapshot.rec || []).map((r) => `<div style="border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-subtle);"><div class="row-wrap" style="justify-content: space-between;"><strong>${escapeHtml(getSurahName(r.su))} (${r.p} ${escapeHtml(t(ui.lang, 'pagesUnit'))})</strong><span class="badge badge-${getMasteryBand(r.ms)}">${r.ms}%</span></div><div class="muted" style="margin-top: 2px;">${escapeHtml(formatDate(r.d, ui.lang))} · ${escapeHtml(t(ui.lang, `types.${r.ty}`))} · ${escapeHtml(t(ui.lang, 'errorDensity'))}: ${r.ed}</div>${r.nt ? `<div style="margin-top: 4px; font-size: 12.5px;">“${escapeHtml(r.nt)}”</div>` : ''}</div>`).join('')}
+          </div>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderParentView() {
+  const scoped = getScope();
+  if (scoped.students.length === 0) return renderEmptyStudentsCard();
+  const { url, snapshot } = getParentShareUrl(ui.parentStudentId);
+  return `
+    <section class="stack-md">
+      <div class="card no-print">
+        <div class="card-header">
+          <div><h2 class="card-title">${escapeHtml(t(ui.lang, 'shareableLinkTitle'))}</h2><p class="muted" style="margin: 3px 0 0;">${escapeHtml(t(ui.lang, 'shareableLinkDesc'))}</p></div>
+          <select id="parent-student-select" class="select" style="width: auto; min-width: 210px;">
+            ${scoped.students.map((st) => `<option value="${st.id}" ${st.id === ui.parentStudentId ? 'selected' : ''}>${escapeHtml(getStudentName(st))}</option>`).join('')}
+          </select>
+        </div>
+        <div class="row-wrap">
+          <input id="share-url-input" class="input" type="text" readonly value="${escapeHtml(url)}" style="flex: 1; min-width: 220px; font-family: monospace; font-size: 12px;" dir="ltr" />
+          <button type="button" class="btn btn-primary" id="copy-parent-link-btn">${ICONS.copy} ${escapeHtml(t(ui.lang, 'copyLink'))}</button>
+          <button type="button" class="btn btn-gold" id="preview-readonly-btn">${ICONS.link} ${escapeHtml(t(ui.lang, 'previewReadOnly'))}</button>
+          <button type="button" class="btn" id="print-card-btn">${ICONS.printer} ${escapeHtml(t(ui.lang, 'printCard'))}</button>
+        </div>
+      </div>
+      ${renderParentCardMarkup(snapshot, false)}
+    </section>
+  `;
+}
+
+// ---------------- MODALS ----------------
+
+function renderModals() {
+  if (ui.modalJuzNum) {
+    const scoped = getScope();
+    const student = scoped.students.find((s) => s.id === ui.selectedStudentId) || scoped.students[0];
+    if (!student) return '';
+    const analytics = calcStudentAnalytics(student, state.sessions, state.attendance);
+    const j = analytics.juzMap.find((x) => x.num === ui.modalJuzNum);
+    const surahs = getSurahsInJuz(j.num);
+
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true">
+          <div class="card-header">
+            <h3 class="card-title">${escapeHtml(t(ui.lang, 'juzDetailTitle'))} ${j.num} — ${escapeHtml(ui.lang === 'ar' ? j.ar : j.en)}</h3>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'close'))}</button>
+          </div>
+          <div class="stack-sm">
+            <div class="row-wrap" style="justify-content: space-between;"><span class="muted">${escapeHtml(t(ui.lang, 'pagesProgress'))}</span><strong>${j.pagesCompleted} / ${j.totalPages} (${j.percent}%)</strong></div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${j.percent}%;"></div></div>
+            <div class="row-wrap" style="justify-content: space-between;"><span class="muted">${escapeHtml(t(ui.lang, 'masteryScore'))}</span><strong>${j.masteryScore !== null ? `${j.masteryScore}%` : '—'}</strong></div>
+            <div class="row-wrap" style="justify-content: space-between;"><span class="muted">${escapeHtml(t(ui.lang, 'sessionsLogged'))}</span><strong>${j.sessionsCount}</strong></div>
+            <div style="margin-top: 6px;">
+              <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'surahsInJuz'))} (${j.startPage}–${j.endPage}):</strong>
+              <div class="stack-sm" style="margin-top: 8px;">${surahs.map((s) => `<div class="row-between card-flat" style="padding: 6px 10px;"><strong>${escapeHtml(ui.lang === 'ar' ? `${s.num}. سورة ${s.ar}` : `${s.num}. ${s.en}`)} <span class="muted">(ص ${s.startPage})</span></strong><div class="row-wrap" style="gap:6px;"><button type="button" class="btn btn-primary btn-sm" data-play-student-surah="${s.num}">${escapeHtml(t(ui.lang, 'listenSurahBtn'))}</button><button type="button" class="btn btn-sm" data-open-mushaf-page="${s.startPage}">${escapeHtml(t(ui.lang, 'openMushafBtn'))}</button></div></div>`).join('')}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const m = ui.modal;
+  if (!m) return '';
+
+  if (m.type === 'student') {
+    const existing = m.mode === 'edit' ? state.students.find((s) => s.id === m.id) : null;
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <form class="modal-card" id="entity-student-form" role="dialog" aria-modal="true">
+          <div class="card-header">
+            <h3 class="card-title">${escapeHtml(t(ui.lang, existing ? 'editStudentModalTitle' : 'addStudentModalTitle'))}</h3>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'cancel'))}</button>
+          </div>
+          <div class="stack-sm">
+            <div class="form-field"><label for="st-ar">${escapeHtml(t(ui.lang, 'nameArLabel'))}</label><input id="st-ar" class="input" required value="${escapeHtml(existing?.nameAr || '')}" placeholder="مثال: بلال سعيد العمري" /></div>
+            <div class="form-field"><label for="st-en">${escapeHtml(t(ui.lang, 'nameEnLabel'))}</label><input id="st-en" class="input" required value="${escapeHtml(existing?.nameEn || '')}" placeholder="e.g. Bilal Saeed Al-Amri" /></div>
+            <div class="form-grid">
+              <div class="form-field"><label for="st-user">${escapeHtml(t(ui.lang, 'usernameLabel'))}</label><input id="st-user" class="input" dir="ltr" value="${escapeHtml(existing?.username || '')}" placeholder="bilal" /></div>
+              <div class="form-field"><label for="st-pass">${escapeHtml(t(ui.lang, 'passwordLabel'))}</label><input id="st-pass" class="input" dir="ltr" value="${escapeHtml(existing?.password || '123')}" placeholder="123" /></div>
+            </div>
+            <div class="form-field"><label for="st-circle">${escapeHtml(t(ui.lang, 'circleLabel'))}</label><select id="st-circle" class="select">${state.circles.map((c) => `<option value="${c.id}" ${c.id === (existing?.circleId || state.circles[0]?.id) ? 'selected' : ''}>${escapeHtml(getCircleName(c))}</option>`).join('')}</select></div>
+            <div class="form-field"><label for="st-stage">${escapeHtml(t(ui.lang, 'stageLabel'))}</label><select id="st-stage" class="select">${STAGES.map((st) => `<option value="${st.id}" ${st.id === (existing?.stage || 'primary') ? 'selected' : ''}>${escapeHtml(stageText(st.id))}</option>`).join('')}</select></div>
+            <div class="form-field"><label for="st-juz">${escapeHtml(t(ui.lang, 'startingJuzLabel'))}</label><select id="st-juz" class="select">${JUZ_LIST.slice().reverse().map((j) => `<option value="${j.num}" ${j.num === (existing?.currentJuz || 30) ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'juzLabel'))} ${j.num} — ${escapeHtml(ui.lang === 'ar' ? j.ar : j.en)}</option>`).join('')}</select></div>
+            <div class="row-wrap" style="justify-content: flex-end; margin-top: 8px;">
+              <button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'cancel'))}</button>
+              <button type="submit" class="btn btn-primary">${escapeHtml(t(ui.lang, 'save'))}</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  if (m.type === 'circle') {
+    const existing = m.mode === 'edit' ? state.circles.find((c) => c.id === m.id) : null;
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <form class="modal-card" id="entity-circle-form" role="dialog" aria-modal="true">
+          <div class="card-header"><h3 class="card-title">${escapeHtml(t(ui.lang, existing ? 'editCircleModalTitle' : 'addCircleModalTitle'))}</h3><button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'cancel'))}</button></div>
+          <div class="stack-sm">
+            <div class="form-field"><label for="c-ar">${escapeHtml(t(ui.lang, 'circleNameArLabel'))}</label><input id="c-ar" class="input" required value="${escapeHtml(existing?.nameAr || '')}" placeholder="مثال: حلقة عثمان بن عفان" /></div>
+            <div class="form-field"><label for="c-en">${escapeHtml(t(ui.lang, 'circleNameEnLabel'))}</label><input id="c-en" class="input" required value="${escapeHtml(existing?.nameEn || '')}" placeholder="e.g. Uthman ibn Affan Circle" /></div>
+            <div class="form-field"><label for="c-teacher">${escapeHtml(t(ui.lang, 'assignTeacherLabel'))}</label><select id="c-teacher" class="select"><option value="">${escapeHtml(t(ui.lang, 'unassigned'))}</option>${state.teachers.map((tr) => `<option value="${tr.id}" ${tr.id === (existing?.teacherId || '') ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? tr.nameAr : tr.nameEn)}</option>`).join('')}</select></div>
+            <div class="row-wrap" style="justify-content: flex-end; margin-top: 8px;"><button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'cancel'))}</button><button type="submit" class="btn btn-primary">${escapeHtml(t(ui.lang, 'save'))}</button></div>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  if (m.type === 'teacher') {
+    const existing = m.mode === 'edit' ? state.teachers.find((tr) => tr.id === m.id) : null;
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <form class="modal-card" id="entity-teacher-form" role="dialog" aria-modal="true">
+          <div class="card-header"><h3 class="card-title">${escapeHtml(t(ui.lang, existing ? 'editTeacherModalTitle' : 'addTeacherModalTitle'))}</h3><button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'cancel'))}</button></div>
+          <div class="stack-sm">
+            <div class="form-field"><label for="tr-ar">${escapeHtml(t(ui.lang, 'nameArLabel'))}</label><input id="tr-ar" class="input" required value="${escapeHtml(existing?.nameAr || '')}" placeholder="مثال: الشيخ سعيد العمري" /></div>
+            <div class="form-field"><label for="tr-en">${escapeHtml(t(ui.lang, 'nameEnLabel'))}</label><input id="tr-en" class="input" required value="${escapeHtml(existing?.nameEn || '')}" placeholder="e.g. Sheikh Saeed Al-Amri" /></div>
+            <div class="form-grid">
+              <div class="form-field"><label for="tr-user">${escapeHtml(t(ui.lang, 'usernameLabel'))}</label><input id="tr-user" class="input" required dir="ltr" value="${escapeHtml(existing?.username || '')}" placeholder="saeed" /></div>
+              <div class="form-field"><label for="tr-pass">${escapeHtml(t(ui.lang, 'passwordLabel'))}</label><input id="tr-pass" class="input" required dir="ltr" value="${escapeHtml(existing?.password || '123')}" placeholder="123" /></div>
+            </div>
+            <div class="form-field"><label for="tr-spec">${escapeHtml(t(ui.lang, 'specialtyLabel'))}</label><input id="tr-spec" class="input" value="${escapeHtml(existing?.specialty || '')}" placeholder="مثال: إجازة برواية حفص" /></div>
+            <div class="row-wrap" style="justify-content: flex-end; margin-top: 8px;"><button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'cancel'))}</button><button type="submit" class="btn btn-primary">${escapeHtml(t(ui.lang, 'save'))}</button></div>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  if (m.type === 'reviewArchive') {
+    const arch = (state.archivedStudents || []).find((a) => a.archiveId === m.id);
+    if (!arch) return '';
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 600px;">
+          <div class="card-header"><h3 class="card-title">${escapeHtml(t(ui.lang, 'archiveModalTitle'))}</h3><button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'close'))}</button></div>
+          <div class="stack-sm">
+            <div style="border:1px solid var(--border); border-radius:10px; padding:12px; background: var(--surface-subtle);">
+              <strong style="font-size:15px;">${escapeHtml(ui.lang === 'ar' ? arch.student.nameAr : arch.student.nameEn)}</strong> ${stageBadge(arch.student.stage)}
+              <div class="muted" style="margin-top:3px;">${escapeHtml(ui.lang === 'ar' ? arch.circleNameAr : arch.circleNameEn)} · ${escapeHtml(t(ui.lang, 'archivedOnLabel'))}: ${escapeHtml(formatDate((arch.archivedAt || '').slice(0, 10), ui.lang))}${arch.reason ? ` · ${escapeHtml(t(ui.lang, 'archiveReasonCol'))}: ${escapeHtml(arch.reason)}` : ''}</div>
+              <div class="row-wrap" style="margin-top:8px;">
+                <span class="badge badge-good">${escapeHtml(t(ui.lang, 'masteryScore'))}: ${arch.summary?.overallMasteryScore ?? 0}%</span>
+                <span class="badge badge-synced">${escapeHtml(t(ui.lang, 'completedJuzLabel'))}: ${(arch.student.completedJuz || []).length}</span>
+                <span class="badge badge-synced">${escapeHtml(t(ui.lang, 'sessionsLogged'))}: ${(arch.sessions || []).length}</span>
+                <span class="badge badge-synced">${escapeHtml(t(ui.lang, 'colAttendance'))}: ${(arch.attendance || []).length}</span>
+              </div>
+            </div>
+            <strong style="font-size:13px;">${escapeHtml(t(ui.lang, 'recentLogs'))} (${(arch.sessions || []).length})</strong>
+            <div class="stack-sm" style="max-height: 240px; overflow-y: auto;">
+              ${(arch.sessions || []).length === 0 ? `<p class="muted">${escapeHtml(t(ui.lang, 'noLogs'))}</p>` : (arch.sessions || []).map((s) => { const met = calcSessionMetrics(s); return `<div style="border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:12px;"><div class="row-wrap" style="justify-content:space-between;"><strong>${escapeHtml(getSurahName(s.surahNum))} (${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))})</strong><span class="badge badge-${getMasteryBand(met.masteryScore)}">${met.masteryScore}%</span></div><div class="muted">${escapeHtml(formatDate(s.date, ui.lang))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} ${s.notes ? `· ${escapeHtml(s.notes)}` : ''}</div></div>`; }).join('')}
+            </div>
+            <div class="row-wrap" style="justify-content: flex-end; margin-top: 6px;"><button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'close'))}</button><button type="button" class="btn btn-primary" data-restore-archive="${arch.archiveId}">${escapeHtml(t(ui.lang, 'restoreStudentBtn'))}</button></div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (m.type === 'confirmDelete') {
+    const hintKey = m.entity === 'student' ? 'confirmDeleteStudentHint' : m.entity === 'circle' ? 'confirmDeleteCircleHint' : m.entity === 'teacher' ? 'confirmDeleteTeacherHint' : null;
+    const msg = m.entity === 'reset' ? t(ui.lang, 'resetDemoConfirm') : m.entity === 'purgeArchive' ? t(ui.lang, 'confirmPurgeMsg', { name: m.name }) : t(ui.lang, 'confirmDeleteMsg', { name: m.name });
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true">
+          <div class="card-header"><h3 class="card-title">${escapeHtml(t(ui.lang, m.entity === 'reset' ? 'resetDemoBtn' : 'confirmDeleteTitle'))}</h3><button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'cancel'))}</button></div>
+          <p style="margin: 0 0 8px; font-weight: 600;">${escapeHtml(msg)}</p>
+          ${hintKey ? `<p class="muted" style="margin: 0 0 12px;">${escapeHtml(t(ui.lang, hintKey))}</p>` : ''}
+          ${m.entity === 'student' ? `<div class="form-field" style="margin-bottom: 14px;"><label for="archive-reason-input">${escapeHtml(t(ui.lang, 'archiveReasonLabel'))}</label><input id="archive-reason-input" class="input" placeholder="${escapeHtml(t(ui.lang, 'archiveReasonPlaceholder'))}" /></div>` : ''}
+          <div class="row-wrap" style="justify-content: flex-end;"><button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'cancel'))}</button><button type="button" class="btn" id="confirm-delete-btn" style="background: var(--danger); border-color: var(--danger); color: #fff;">${escapeHtml(t(ui.lang, m.entity === 'reset' ? 'resetDemoBtn' : m.entity === 'purgeArchive' ? 'permanentDeleteBtn' : 'deleteBtn'))}</button></div>
+        </div>
+      </div>
+    `;
+  }
+  if (m.type === 'exportReady') {
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 600px;">
+          <div class="card-header">
+            <h3 class="card-title">↓ ${escapeHtml(t(ui.lang, 'exportReadyTitle'))}</h3>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'close'))}</button>
+          </div>
+          <p class="muted" style="margin: 0 0 10px;">${escapeHtml(t(ui.lang, 'exportReadySubtitle'))}</p>
+          <div class="card-flat" style="margin-bottom: 12px;">
+            <div style="font-weight: 700; direction: ltr; text-align: start; word-break: break-all;">${escapeHtml(m.filename)} <span class="muted">(${m.sizeKb} KB)</span></div>
+            <div class="row-wrap" style="margin-top: 10px;">
+              <a href="${escapeHtml(m.blobUrl)}" download="${escapeHtml(m.filename)}" class="btn btn-primary btn-sm" style="text-decoration:none;">↓ ${escapeHtml(t(ui.lang, 'directDownloadBtn'))}</a>
+              ${m.dataUri ? `<a href="${escapeHtml(m.dataUri)}" download="${escapeHtml(m.filename)}" class="btn btn-gold btn-sm" style="text-decoration:none;">↓ ${escapeHtml(t(ui.lang, 'altDownloadBtn'))}</a>` : ''}
+            </div>
+          </div>
+          ${m.sheets && m.sheets.length > 0 ? `
+            <div style="display:flex; flex-direction:column; gap:6px; margin-bottom:12px;">
+              ${m.sheets.map((sh, idx) => `
+                <div class="row-between card-flat" style="padding: 8px 10px;">
+                  <div><strong>${escapeHtml(sh.name)}</strong> <span class="muted">(${Math.max(0, (sh.rows?.length || 1) - 1)})</span></div>
+                  <button type="button" class="btn btn-sm" data-copy-export-sheet="${idx}">📋 ${escapeHtml(t(ui.lang, 'copySheetExcelBtn'))}</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+          ${m.rawText ? `
+            <div style="margin-bottom: 12px;">
+              <textarea id="export-raw-text" class="input" rows="5" readonly dir="ltr" style="font-family: monospace; font-size: 11px;">${escapeHtml(m.rawText)}</textarea>
+              <button type="button" class="btn btn-sm" id="copy-export-raw-btn" style="margin-top: 6px;">📋 ${escapeHtml(t(ui.lang, 'copyLink'))}</button>
+            </div>
+          ` : ''}
+          <div class="row-wrap" style="justify-content: flex-end;">
+            <button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'close'))}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (m.type === 'pasteImport') {
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 600px;">
+          <div class="card-header">
+            <h3 class="card-title">📋 ${escapeHtml(t(ui.lang, 'pasteImportTitle'))}</h3>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'cancel'))}</button>
+          </div>
+          <p class="muted" style="margin: 0 0 8px;">${escapeHtml(t(ui.lang, 'pasteImportHint'))}</p>
+          <form id="paste-import-form" style="display:flex; flex-direction:column; gap:10px;">
+            <textarea id="paste-import-textarea" class="input" rows="8" placeholder="${escapeHtml(t(ui.lang, 'pasteImportPlaceholder'))}" required></textarea>
+            <div class="row-wrap" style="justify-content: flex-end;">
+              <button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'cancel'))}</button>
+              <button type="submit" class="btn btn-primary">${escapeHtml(t(ui.lang, 'pasteImportSubmit'))}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  if (m.type === 'cloudSync') {
+    const saved = loadCloudConfig() || { url: '', anonKey: '', roomId: 'itqan_main' };
+    const isLive = ui.cloudStatus.status === 'connected';
+    const shareUrl = saved.url && saved.anonKey ? encodeCloudSyncLink(saved, `${window.location.origin}${window.location.pathname}`) : '';
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 620px;">
+          <div class="card-header">
+            <h3 class="card-title">☁️ ${escapeHtml(t(ui.lang, 'cloudModalTitle'))}</h3>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'close'))}</button>
+          </div>
+          <p class="muted" style="margin: 0 0 12px;">${escapeHtml(t(ui.lang, 'cloudModalDesc'))}</p>
+          <div class="row-wrap" style="margin-bottom: 12px; justify-content: space-between;">
+            <span class="badge ${isLive ? 'badge-excellent' : ui.cloudStatus.status === 'error' ? 'badge-atRisk' : 'badge-good'}">
+              ${escapeHtml(isLive ? t(ui.lang, 'cloudConnected') : ui.cloudStatus.status === 'error' ? `${t(ui.lang, 'cloudError')}: ${ui.cloudStatus.lastError}` : t(ui.lang, 'cloudDisconnected'))}
+            </span>
+            ${
+              isLive
+                ? `<div class="row-wrap">
+                     <button type="button" class="btn btn-sm" id="cloud-pull-now-btn">↓ ${escapeHtml(t(ui.lang, 'cloudPullNowBtn'))}</button>
+                     <button type="button" class="btn btn-sm" id="cloud-push-now-btn">↑ ${escapeHtml(t(ui.lang, 'cloudPushNowBtn'))}</button>
+                     <button type="button" class="btn btn-sm" id="cloud-disconnect-btn" style="color: var(--danger);">${escapeHtml(t(ui.lang, 'cloudDisconnectBtn'))}</button>
+                   </div>`
+                : ''
+            }
+          </div>
+          <form id="cloud-sync-form" class="stack-sm" style="margin-bottom: 14px;">
+            <div class="form-field">
+              <label for="cloud-url-input">${escapeHtml(t(ui.lang, 'cloudUrlLabel'))}</label>
+              <input id="cloud-url-input" class="input" dir="ltr" placeholder="https://xxxxx.supabase.co" value="${escapeHtml(saved.url || '')}" required />
+            </div>
+            <div class="form-field">
+              <label for="cloud-key-input">${escapeHtml(t(ui.lang, 'cloudKeyLabel'))}</label>
+              <input id="cloud-key-input" class="input" dir="ltr" placeholder="eyJhbGciOi... / sb_publishable_..." value="${escapeHtml(saved.anonKey || '')}" required />
+            </div>
+            <div class="form-field">
+              <label for="cloud-room-input">${escapeHtml(t(ui.lang, 'cloudRoomLabel'))}</label>
+              <input id="cloud-room-input" class="input" dir="ltr" placeholder="itqan_main" value="${escapeHtml(saved.roomId || 'itqan_main')}" required />
+            </div>
+            <div class="row-wrap" style="justify-content: flex-end;">
+              <button type="submit" class="btn btn-primary">${escapeHtml(t(ui.lang, 'cloudConnectBtn'))}</button>
+            </div>
+          </form>
+          ${
+            shareUrl
+              ? `<div class="card-flat" style="margin-bottom: 12px;">
+                   <div style="font-weight: 700; font-size: 12.5px; margin-bottom: 4px;">${escapeHtml(t(ui.lang, 'cloudShareLinkTitle'))}</div>
+                   <p class="muted" style="margin: 0 0 8px; font-size: 12px;">${escapeHtml(t(ui.lang, 'cloudShareLinkDesc'))}</p>
+                   <div class="row-wrap">
+                     <input id="cloud-share-url-input" class="input" dir="ltr" readonly value="${escapeHtml(shareUrl)}" style="flex:1; min-width: 180px; font-size: 11px;" />
+                     <button type="button" class="btn btn-gold btn-sm" id="copy-cloud-link-btn">${escapeHtml(t(ui.lang, 'cloudCopyLinkBtn'))}</button>
+                   </div>
+                 </div>`
+              : ''
+          }
+          <div class="card-flat">
+            <div class="row-between" style="margin-bottom: 6px;">
+              <strong style="font-size: 12px;">${escapeHtml(t(ui.lang, 'cloudSqlTitle'))}</strong>
+              <button type="button" class="btn btn-sm" id="copy-cloud-sql-btn">${escapeHtml(t(ui.lang, 'cloudCopySqlBtn'))}</button>
+            </div>
+            <textarea id="cloud-sql-box" class="input" rows="5" readonly dir="ltr" style="font-family: monospace; font-size: 11px;">${escapeHtml(SUPABASE_SETUP_SQL)}</textarea>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  return '';
+}
+
+function render() {
+  applyThemeAndDirection();
+  const root = document.getElementById('app');
+
+  if (ui.sharedParentSnapshot) {
+    root.innerHTML = `<main style="padding-top: 8px;">${renderParentCardMarkup(ui.sharedParentSnapshot, true)}</main>`;
+    bindEvents();
+    return;
+  }
+
+  if (!ui.authUser) {
+    root.innerHTML = renderLoginScreen();
+    bindEvents();
+    return;
+  }
+
+  syncValidSelections();
+
+  let body = '';
+  if (ui.role === 'teacher') body = renderTeacherView();
+  else if (ui.role === 'supervisor') body = renderSupervisorView();
+  else if (ui.role === 'student') body = renderStudentView();
+  else if (ui.role === 'parent') body = renderParentView();
+  else if (ui.role === 'mushaf') body = renderMushafView();
+
+  root.innerHTML = `${renderHeader()}${renderRoleNav()}<main>${body}</main>${renderModals()}`;
+  bindEvents();
+}
+
+function exportSupervisorCsv() {
+  const summary = calcCircleSummary(state.students, state.sessions, state.attendance);
+  const rows = [['Student (AR)', 'Student (EN)', 'Circle', 'Stage', 'Active Juz', 'Mastery %', 'Error Density', 'Weekly Pace (pg/wk)', 'Est Juz Completion', 'Attendance %', 'Points']];
+  for (const { student, analytics } of summary.perStudent) {
+    rows.push([student.nameAr, student.nameEn, getCircle(student.circleId).nameEn, getStageLabel(student.stage, ui.lang), String(analytics.activeJuz.num), String(analytics.overallMasteryScore), String(analytics.overallErrorDensity), String(analytics.weeklyPace), analytics.estimatedCompletionDate || analytics.completionStatus, String(analytics.attendanceRate), String(analytics.points)]);
+  }
+  const csv = '\uFEFF' + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const bytes = new TextEncoder().encode(csv);
+  triggerDownload(new Blob([bytes], { type: 'text/csv;charset=utf-8;' }), `itqan-halaqah-report-${todayIso()}.csv`, { bytes, sheets: [{ name: 'CSV', rows }], rawText: csv });
+}
+
+function exportFullExcel() {
+  const summary = calcCircleSummary(state.students, state.sessions, state.attendance);
+  const sheets = buildFullSheets(state, summary, getCircle, getTeacherName, getSurahName, ui.lang);
+  const bytes = buildWorkbookXlsx(sheets);
+  triggerDownload(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `itqan-halaqah-${todayIso()}.xlsx`, { bytes, sheets });
+}
+
+function exportFullBackupJson() {
+  const json = JSON.stringify({
+    exportedAt: new Date().toISOString(),
+    version: state.version || 4,
+    supervisor: state.supervisor,
+    teachers: state.teachers || [],
+    circles: state.circles || [],
+    students: state.students || [],
+    sessions: state.sessions || [],
+    attendance: state.attendance || [],
+    archivedStudents: state.archivedStudents || [],
+  }, null, 2);
+  const bytes = new TextEncoder().encode(json);
+  triggerDownload(new Blob([bytes], { type: 'application/json;charset=utf-8;' }), `itqan-full-backup-${todayIso()}.json`, { bytes, rawText: json });
+}
+
+function exportArchiveExcel() {
+  const isAr = ui.lang === 'ar';
+  const rows = [isAr ? ['الاسم بالعربية', 'الاسم بالإنجليزية', 'الحلقة السابقة', 'المرحلة', 'تاريخ الأرشفة', 'السبب', 'الجلسات المحفوظة', 'الإتقان %', 'الأجزاء المكتملة', 'النقاط'] : ['Student (AR)', 'Student (EN)', 'Previous Circle', 'Stage', 'Archived Date', 'Reason', 'Saved Sessions', 'Mastery %', 'Completed Juz', 'Points']];
+  for (const arch of state.archivedStudents || []) {
+    rows.push([arch.student.nameAr, arch.student.nameEn, isAr ? arch.circleNameAr : arch.circleNameEn, getStageLabel(arch.student.stage, ui.lang), (arch.archivedAt || '').slice(0, 10), arch.reason || '', (arch.sessions || []).length, arch.summary?.overallMasteryScore ?? 0, (arch.student.completedJuz || []).join(', '), arch.summary?.points ?? 0]);
+  }
+  const sheets = [{ name: isAr ? 'أرشيف الطلاب' : 'Archived Students', rows, rtl: isAr }];
+  const bytes = buildWorkbookXlsx(sheets);
+  triggerDownload(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `itqan-archive-${todayIso()}.xlsx`, { bytes, sheets });
+}
+
+function exportArchiveJson() {
+  const json = JSON.stringify({ exportedAt: new Date().toISOString(), archivedStudents: state.archivedStudents || [] }, null, 2);
+  const bytes = new TextEncoder().encode(json);
+  triggerDownload(new Blob([bytes], { type: 'application/json;charset=utf-8;' }), `itqan-archive-${todayIso()}.json`, { bytes, rawText: json });
+}
+
+function bindEvents() {
+  document.getElementById('lang-toggle-btn')?.addEventListener('click', () => {
+    ui.lang = ui.lang === 'ar' ? 'en' : 'ar';
+    localStorage.setItem('itqan_lang', ui.lang);
+    render();
+  });
+
+  document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.theme = btn.dataset.themePick;
+      localStorage.setItem('itqan_theme', ui.theme);
+      render();
+    });
+  });
+
+  // Login screen bindings
+  document.querySelectorAll('[data-quick-login]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const u = document.getElementById('login-username');
+      const p = document.getElementById('login-password');
+      if (u && p) {
+        u.value = btn.dataset.quickLogin;
+        p.value = btn.dataset.quickPass;
+      }
+    });
+  });
+
+  document.getElementById('login-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const u = document.getElementById('login-username')?.value || '';
+    const p = document.getElementById('login-password')?.value || '';
+    const user = authenticateUser(state, u, p);
+    if (!user) {
+      ui.loginError = t(ui.lang, 'loginError');
+      render();
+      return;
+    }
+    ui.authUser = user;
+    ui.loginError = '';
+    ui.teacherCircleFilter = '';
+    ui.teacherStageFilter = 'all';
+    ui.role = user.role === 'supervisor' ? 'supervisor' : user.role === 'teacher' ? 'teacher' : 'student';
+    try { localStorage.setItem(AUTH_KEY, JSON.stringify(user)); } catch {}
+    render();
+  });
+
+  document.getElementById('logout-btn')?.addEventListener('click', () => {
+    ui.authUser = null;
+    ui.loginError = '';
+    try { localStorage.removeItem(AUTH_KEY); } catch {}
+    render();
+  });
+
+  document.getElementById('exit-readonly-btn')?.addEventListener('click', () => {
+    ui.sharedParentSnapshot = null;
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (ui.authUser) ui.role = 'parent';
+    render();
+  });
+
+  document.getElementById('print-card-btn')?.addEventListener('click', () => window.print());
+
+  document.getElementById('toggle-offline-btn')?.addEventListener('click', async () => {
+    ui.simulatedOffline = !ui.simulatedOffline;
+    if (!isOffline() && (state.syncQueue || []).length > 0) {
+      const synced = flushSyncQueue(state);
+      await saveState(state);
+      showToast(t(ui.lang, 'syncedToast', { count: synced }));
+    }
+    render();
+  });
+
+  document.getElementById('sync-now-btn')?.addEventListener('click', async () => {
+    const synced = flushSyncQueue(state);
+    await saveState(state);
+    showToast(t(ui.lang, 'syncedToast', { count: synced }));
+    render();
+  });
+
+  document.querySelectorAll('[data-role]').forEach((btn) => {
+    btn.addEventListener('click', () => { ui.role = btn.dataset.role; render(); });
+  });
+
+  // Mushaf controls
+  document.getElementById('mushaf-surah-jump')?.addEventListener('change', (e) => { ui.mushafPage = Number(e.target.value) || 1; render(); });
+  document.getElementById('mushaf-juz-jump')?.addEventListener('change', (e) => { ui.mushafPage = Number(e.target.value) || 1; render(); });
+  document.getElementById('mushaf-page-input')?.addEventListener('change', (e) => { ui.mushafPage = Math.max(1, Math.min(604, Number(e.target.value) || 1)); render(); });
+  document.getElementById('mushaf-font-dec')?.addEventListener('click', () => { ui.mushafFontSize = Math.max(16, ui.mushafFontSize - 2); render(); });
+  document.getElementById('mushaf-font-inc')?.addEventListener('click', () => { ui.mushafFontSize = Math.min(38, ui.mushafFontSize + 2); render(); });
+
+  document.querySelectorAll('[data-mushaf-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = Math.max(1, Math.min(604, Number(btn.dataset.mushafNav) || 1));
+      if (ui.role === 'teacher' && ui.showLoggerMushaf) {
+        ui.logger.startPage = p;
+        if (ui.logger.endPage < p) ui.logger.endPage = p;
+      } else {
+        ui.mushafPage = p;
+      }
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-open-mushaf-page]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.mushafPage = Number(btn.dataset.openMushafPage) || 1;
+      ui.modalJuzNum = null;
+      ui.role = 'mushaf';
+      render();
+    });
+  });
+
+  document.getElementById('mushaf-search-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    ui.mushafSearch = document.getElementById('mushaf-search-input')?.value || '';
+    ui.mushafResults = searchQuranAyahs(ui.mushaf, ui.mushafSearch, 30);
+    render();
+  });
+
+  document.querySelectorAll('[data-brush]').forEach((btn) => {
+    btn.addEventListener('click', () => { ui.activeMistakeBrush = btn.dataset.brush; render(); });
+  });
+
+  document.querySelectorAll('[data-mark-ayah]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const key = el.dataset.markAyah;
+      const brush = ui.activeMistakeBrush;
+      ui.markedAyahs[key] = brush;
+      ui.logger.mistakes[brush] = (ui.logger.mistakes[brush] || 0) + 1;
+      showToast(t(ui.lang, 'mushafMarkedToast', {
+        type: t(ui.lang, `mistakes.${brush}`),
+        surah: getSurahName(el.dataset.surahNum),
+        ayah: el.dataset.ayahNum,
+      }));
+      render();
+    });
+  });
+
+  document.getElementById('toggle-logger-mushaf-btn')?.addEventListener('click', () => {
+    ui.showLoggerMushaf = !ui.showLoggerMushaf;
+    render();
+  });
+
+  document.getElementById('upload-quran-btn')?.addEventListener('click', () => document.getElementById('quran-file-input')?.click());
+  document.getElementById('quran-file-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const res = await verifyAndParseUploadedQuran(await file.arrayBuffer());
+      ui.shaStatus = { sha256: res.sha256, matched: res.matchesExpected };
+      if (res.loaded && res.mushaf) {
+        setCustomMushafData(res.mushaf);
+        ui.mushaf = res.mushaf;
+        showToast(res.matchesExpected ? t(ui.lang, 'mushafShaMatched') : t(ui.lang, 'mushafShaMismatch', { hash: res.sha256.slice(0, 16) + '…' }));
+      } else {
+        showToast(t(ui.lang, 'mushafInvalidFile'));
+      }
+      render();
+    } catch {
+      showToast(t(ui.lang, 'mushafInvalidFile'));
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  // Quran Audio Player & Local Folder Linking
+  const audioEl = document.getElementById('quran-audio-player');
+  if (audioEl) {
+    try { audioEl.playbackRate = Number(ui.audioSpeed) || 1; } catch {}
+    audioEl.addEventListener('error', () => {
+      const fb = audioEl.dataset.fallbackSrc;
+      if (fb && audioEl.src !== fb) {
+        audioEl.dataset.fallbackSrc = '';
+        audioEl.src = fb;
+        audioEl.load();
+      }
+    });
+    if (ui.autoPlayNextAudio) {
+      ui.autoPlayNextAudio = false;
+      audioEl.play().catch(() => {});
+    }
+  }
+  const handleAudioPick = (e) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const res = mapAudioFilesToSurahs(files, SURAHS, ui.localAudioMap);
+    if (res.matchedCount > 0) {
+      ui.localAudioMap = res.map;
+      ui.localAudioFolderName = res.folderName;
+      ui.audioReciter = 'local';
+      showToast(t(ui.lang, 'audioLinkedToast', { matched: res.matchedCount, total: res.totalFiles }));
+    } else {
+      showToast(t(ui.lang, 'audioNoMatchToast'));
+    }
+    e.target.value = '';
+    render();
+  };
+  document.getElementById('link-audio-folder-btn')?.addEventListener('click', () => document.getElementById('audio-folder-input')?.click());
+  document.getElementById('link-audio-files-btn')?.addEventListener('click', () => document.getElementById('audio-files-input')?.click());
+  document.getElementById('audio-folder-input')?.addEventListener('change', handleAudioPick);
+  document.getElementById('audio-files-input')?.addEventListener('change', handleAudioPick);
+  document.getElementById('audio-surah-select')?.addEventListener('change', (e) => {
+    ui.studentAudioSurah = Number(e.target.value) || 1;
+    ui.autoPlayNextAudio = true;
+    render();
+  });
+  document.getElementById('audio-reciter-select')?.addEventListener('change', (e) => { ui.audioReciter = e.target.value; render(); });
+  document.getElementById('audio-speed-select')?.addEventListener('change', (e) => {
+    ui.audioSpeed = Number(e.target.value) || 1;
+    const a = document.getElementById('quran-audio-player');
+    if (a) a.playbackRate = ui.audioSpeed;
+  });
+  document.getElementById('audio-loop-checkbox')?.addEventListener('change', (e) => {
+    ui.audioLoop = e.target.checked;
+    const a = document.getElementById('quran-audio-player');
+    if (a) a.loop = ui.audioLoop;
+  });
+  document.querySelectorAll('[data-play-student-surah]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.studentAudioSurah = Number(btn.dataset.playStudentSurah) || 1;
+      ui.modalJuzNum = null;
+      ui.autoPlayNextAudio = true;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-audio-surah]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const s = getSurah(btn.dataset.audioSurah);
+      if (ui.role === 'student') {
+        ui.studentAudioSurah = s.num;
+        ui.autoPlayNextAudio = true;
+      } else if (ui.role === 'teacher' && ui.showLoggerMushaf) {
+        ui.logger.surahNum = s.num;
+        ui.logger.startPage = s.startPage;
+        ui.logger.endPage = Math.min(s.endPage, s.startPage + 1);
+        ui.logger.pagesRecited = Math.max(0.5, ui.logger.endPage - ui.logger.startPage + 1);
+      } else {
+        ui.mushafPage = s.startPage;
+      }
+      render();
+    });
+  });
+
+  // Teacher Filters, Sub-Sections & Attendance
+  document.getElementById('teacher-circle-filter')?.addEventListener('change', (e) => { ui.teacherCircleFilter = e.target.value; ui.teacherStageFilter = 'all'; render(); });
+  document.getElementById('teacher-stage-filter')?.addEventListener('change', (e) => { ui.teacherStageFilter = e.target.value; render(); });
+  document.querySelectorAll('[data-teacher-stage-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => { ui.teacherStageFilter = btn.dataset.teacherStageBtn; render(); });
+  });
+  document.getElementById('back-to-my-circle-btn')?.addEventListener('click', () => {
+    const own = state.circles.filter((c) => c.teacherId === ui.authUser?.id);
+    ui.teacherCircleFilter = own[0]?.id || 'all';
+    ui.teacherStageFilter = 'all';
+    render();
+  });
+
+  const attCycle = ['present', 'late', 'excused', 'absent'];
+  document.querySelectorAll('[data-att-student]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const studentId = btn.dataset.attStudent, today = todayIso();
+      const existing = state.attendance.find((a) => a.studentId === studentId && a.date === today);
+      const next = attCycle[(attCycle.indexOf(existing ? existing.status : 'present') + 1) % attCycle.length];
+      const syncStatus = isOffline() ? 'queued' : 'synced';
+      if (existing) { existing.status = next; existing.syncStatus = syncStatus; if (syncStatus === 'queued') enqueueOfflineAction(state, 'ATTENDANCE', existing); }
+      else { const rec = { id: `att_${studentId}_${Date.now()}`, studentId, date: today, status: next, syncStatus }; state.attendance.unshift(rec); if (syncStatus === 'queued') enqueueOfflineAction(state, 'ATTENDANCE', rec); }
+      await saveState(state); render();
+    });
+  });
+
+  document.getElementById('mark-all-present-btn')?.addEventListener('click', async () => {
+    const scoped = getScope(), today = todayIso(), syncStatus = isOffline() ? 'queued' : 'synced';
+    for (const st of scoped.students) {
+      const existing = state.attendance.find((a) => a.studentId === st.id && a.date === today);
+      if (existing) { existing.status = 'present'; existing.syncStatus = syncStatus; }
+      else { const rec = { id: `att_${st.id}_${Date.now()}`, studentId: st.id, date: today, status: 'present', syncStatus }; state.attendance.unshift(rec); if (syncStatus === 'queued') enqueueOfflineAction(state, 'ATTENDANCE', rec); }
+    }
+    await saveState(state); showToast(t(ui.lang, 'attendanceSavedToast')); render();
+  });
+
+  // Recitation Logger
+  document.getElementById('log-student')?.addEventListener('change', (e) => { ui.logger.studentId = e.target.value; render(); });
+  document.getElementById('log-type')?.addEventListener('change', (e) => { ui.logger.type = e.target.value; render(); });
+  document.getElementById('log-surah')?.addEventListener('change', (e) => {
+    const s = getSurah(e.target.value);
+    ui.logger.surahNum = s.num; ui.logger.startPage = s.startPage; ui.logger.endPage = Math.min(s.endPage, s.startPage + 1);
+    ui.logger.pagesRecited = Math.max(0.5, ui.logger.endPage - ui.logger.startPage + 1); render();
+  });
+  document.getElementById('log-start-page')?.addEventListener('input', (e) => {
+    const val = Math.max(1, Math.min(604, Number(e.target.value) || 1));
+    ui.logger.startPage = val; if (ui.logger.endPage < val) ui.logger.endPage = val;
+    ui.logger.pagesRecited = Math.max(0.5, ui.logger.endPage - ui.logger.startPage + 1); render();
+  });
+  document.getElementById('log-end-page')?.addEventListener('input', (e) => {
+    const val = Math.max(ui.logger.startPage, Math.min(604, Number(e.target.value) || ui.logger.startPage));
+    ui.logger.endPage = val; ui.logger.pagesRecited = Math.max(0.5, ui.logger.endPage - ui.logger.startPage + 1); render();
+  });
+  document.getElementById('log-pages')?.addEventListener('input', (e) => { ui.logger.pagesRecited = Math.max(0.25, Number(e.target.value) || 0.25); render(); });
+  document.getElementById('log-notes')?.addEventListener('input', (e) => { ui.logger.notes = e.target.value; });
+  document.querySelectorAll('[data-mistake]').forEach((btn) => btn.addEventListener('click', () => { const key = btn.dataset.mistake; ui.logger.mistakes[key] = Math.max(0, (ui.logger.mistakes[key] || 0) + Number(btn.dataset.delta)); render(); }));
+
+  document.getElementById('recitation-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const offline = isOffline();
+    const newSession = {
+      id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      studentId: ui.logger.studentId, date: todayIso(), type: ui.logger.type,
+      surahNum: Number(ui.logger.surahNum), startPage: Number(ui.logger.startPage), endPage: Number(ui.logger.endPage),
+      pagesRecited: Number(ui.logger.pagesRecited), juz: pageToJuz(ui.logger.startPage),
+      mistakes: { ...ui.logger.mistakes }, notes: ui.logger.notes.trim(), syncStatus: offline ? 'queued' : 'synced',
+    };
+    state.sessions.unshift(newSession);
+    if (offline) enqueueOfflineAction(state, 'ADD_SESSION', newSession);
+    await saveState(state);
+    ui.logger.mistakes = { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 }; ui.logger.notes = ''; ui.markedAyahs = {};
+    showToast(t(ui.lang, offline ? 'savedOfflineToast' : 'savedOnlineToast')); render();
+  });
+
+  document.querySelectorAll('[data-delete-session]').forEach((btn) => btn.addEventListener('click', async () => {
+    const id = btn.dataset.deleteSession;
+    state.sessions = state.sessions.filter((s) => s.id !== id);
+    state.syncQueue = (state.syncQueue || []).filter((q) => q.payloadId !== id);
+    await saveState(state); render();
+  }));
+
+  // Supervisor Controls, Excel & Archive
+  document.getElementById('sup-search')?.addEventListener('input', (e) => { ui.supervisorSearch = e.target.value; render(); const el = document.getElementById('sup-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  document.getElementById('sup-circle-filter')?.addEventListener('change', (e) => { ui.supervisorCircleFilter = e.target.value; render(); });
+  document.getElementById('sup-stage-filter')?.addEventListener('change', (e) => { ui.supervisorStageFilter = e.target.value; render(); });
+  document.querySelectorAll('[data-sup-filter]').forEach((btn) => btn.addEventListener('click', () => { ui.supervisorFilter = btn.dataset.supFilter; render(); }));
+
+  document.getElementById('export-excel-btn')?.addEventListener('click', exportFullExcel);
+  document.getElementById('export-backup-json-btn')?.addEventListener('click', exportFullBackupJson);
+  document.getElementById('export-csv-btn')?.addEventListener('click', exportSupervisorCsv);
+  document.getElementById('download-template-btn')?.addEventListener('click', () => {
+    const sheets = buildTemplateSheets(ui.lang);
+    const bytes = buildWorkbookXlsx(sheets);
+    triggerDownload(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `itqan-import-template-${ui.lang}.xlsx`, { bytes, sheets });
+  });
+  document.getElementById('import-excel-btn')?.addEventListener('click', () => document.getElementById('excel-file-input')?.click());
+  document.getElementById('paste-import-btn')?.addEventListener('click', () => { ui.modal = { type: 'pasteImport' }; render(); });
+  document.getElementById('excel-file-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    try {
+      const parsed = await parseImportFile(file.name, await file.arrayBuffer());
+      const st = importWorkbookToState(state, parsed);
+      await saveState(state);
+      showToast(t(ui.lang, 'importFullSummaryToast', {
+        teachers: st.teachersAdded + st.teachersUpdated,
+        circles: st.circlesAdded + st.circlesUpdated,
+        students: st.studentsAdded + st.studentsUpdated,
+        sessions: st.sessionsAdded,
+        attendance: st.attendanceAdded,
+      }));
+      render();
+    } catch { showToast(t(ui.lang, 'importErrorToast')); } finally { e.target.value = ''; }
+  });
+
+  document.querySelectorAll('[data-copy-export-sheet]').forEach((btn) => btn.addEventListener('click', async () => {
+    const sh = ui.modal?.sheets?.[Number(btn.dataset.copyExportSheet)];
+    if (!sh) return;
+    const tsv = rowsToTsv(sh.rows);
+    try { await navigator.clipboard.writeText(tsv); } catch {
+      const ta = document.createElement('textarea'); ta.value = tsv; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+    }
+    showToast(t(ui.lang, 'copiedSheetToast'));
+  }));
+
+  document.getElementById('copy-export-raw-btn')?.addEventListener('click', async () => {
+    const txt = ui.modal?.rawText || '';
+    if (!txt) return;
+    try { await navigator.clipboard.writeText(txt); } catch {
+      const el = document.getElementById('export-raw-text'); if (el) { el.select(); document.execCommand('copy'); }
+    }
+    showToast(t(ui.lang, 'linkCopied'));
+  });
+
+  document.getElementById('paste-import-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = document.getElementById('paste-import-textarea')?.value || '';
+    if (!text.trim()) return;
+    try {
+      const buf = new TextEncoder().encode(text).buffer;
+      const parsed = await parseImportFile('pasted.txt', buf);
+      const st = importWorkbookToState(state, parsed);
+      await saveState(state);
+      ui.modal = null;
+      showToast(t(ui.lang, 'importFullSummaryToast', {
+        teachers: st.teachersAdded + st.teachersUpdated,
+        circles: st.circlesAdded + st.circlesUpdated,
+        students: st.studentsAdded + st.studentsUpdated,
+        sessions: st.sessionsAdded,
+        attendance: st.attendanceAdded,
+      }));
+      render();
+    } catch { showToast(t(ui.lang, 'importErrorToast')); }
+  });
+
+  document.getElementById('export-archive-excel-btn')?.addEventListener('click', exportArchiveExcel);
+  document.getElementById('export-archive-json-btn')?.addEventListener('click', exportArchiveJson);
+  document.getElementById('reset-demo-btn')?.addEventListener('click', () => { ui.modal = { type: 'confirmDelete', entity: 'reset' }; render(); });
+
+  document.getElementById('open-add-student-btn')?.addEventListener('click', () => { ui.modal = { type: 'student', mode: 'add' }; render(); });
+  document.getElementById('open-add-circle-btn')?.addEventListener('click', () => { ui.modal = { type: 'circle', mode: 'add' }; render(); });
+  document.getElementById('open-add-teacher-btn')?.addEventListener('click', () => { ui.modal = { type: 'teacher', mode: 'add' }; render(); });
+
+  document.querySelectorAll('[data-edit-student]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'student', mode: 'edit', id: btn.dataset.editStudent }; render(); }));
+  document.querySelectorAll('[data-del-student]').forEach((btn) => btn.addEventListener('click', () => { const st = state.students.find((s) => s.id === btn.dataset.delStudent); if (st) { ui.modal = { type: 'confirmDelete', entity: 'student', id: st.id, name: getStudentName(st) }; render(); } }));
+  document.querySelectorAll('[data-edit-circle]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'circle', mode: 'edit', id: btn.dataset.editCircle }; render(); }));
+  document.querySelectorAll('[data-del-circle]').forEach((btn) => btn.addEventListener('click', () => { const c = state.circles.find((x) => x.id === btn.dataset.delCircle); if (c) { ui.modal = { type: 'confirmDelete', entity: 'circle', id: c.id, name: getCircleName(c) }; render(); } }));
+  document.querySelectorAll('[data-edit-teacher]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'teacher', mode: 'edit', id: btn.dataset.editTeacher }; render(); }));
+  document.querySelectorAll('[data-del-teacher]').forEach((btn) => btn.addEventListener('click', () => { const tr = state.teachers.find((x) => x.id === btn.dataset.delTeacher); if (tr) { ui.modal = { type: 'confirmDelete', entity: 'teacher', id: tr.id, name: ui.lang === 'ar' ? tr.nameAr : tr.nameEn }; render(); } }));
+
+  document.querySelectorAll('[data-review-archive]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'reviewArchive', id: btn.dataset.reviewArchive }; render(); }));
+  document.querySelectorAll('[data-restore-archive]').forEach((btn) => btn.addEventListener('click', async () => { restoreArchivedStudent(state, btn.dataset.restoreArchive); await saveState(state); ui.modal = null; showToast(t(ui.lang, 'studentRestoredToast')); render(); }));
+  document.querySelectorAll('[data-purge-archive]').forEach((btn) => btn.addEventListener('click', () => { const arch = (state.archivedStudents || []).find((a) => a.archiveId === btn.dataset.purgeArchive); if (arch) { ui.modal = { type: 'confirmDelete', entity: 'purgeArchive', id: arch.archiveId, name: ui.lang === 'ar' ? arch.student.nameAr : arch.student.nameEn }; render(); } }));
+
+  document.querySelectorAll('[data-goto-student]').forEach((btn) => btn.addEventListener('click', () => { ui.selectedStudentId = btn.dataset.gotoStudent; ui.role = 'student'; render(); }));
+  document.querySelectorAll('[data-goto-parent]').forEach((btn) => btn.addEventListener('click', () => { ui.parentStudentId = btn.dataset.gotoParent; ui.role = 'parent'; render(); }));
+
+  // Student & Parent
+  document.getElementById('student-view-select')?.addEventListener('change', (e) => { ui.selectedStudentId = e.target.value; ui.studentAudioSurah = null; render(); });
+  document.querySelectorAll('[data-open-juz]').forEach((btn) => btn.addEventListener('click', () => { ui.modalJuzNum = Number(btn.dataset.openJuz); render(); }));
+  document.getElementById('parent-student-select')?.addEventListener('change', (e) => { ui.parentStudentId = e.target.value; render(); });
+  document.getElementById('copy-parent-link-btn')?.addEventListener('click', async () => {
+    const input = document.getElementById('share-url-input'), url = input ? input.value : getParentShareUrl(ui.parentStudentId)?.url;
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); } catch { if (input) { input.select(); document.execCommand('copy'); } }
+    showToast(t(ui.lang, 'linkCopied'));
+  });
+  document.getElementById('preview-readonly-btn')?.addEventListener('click', () => {
+    const share = getParentShareUrl(ui.parentStudentId); if (!share) return;
+    window.location.hash = `parent=${share.token}`; ui.sharedParentSnapshot = share.snapshot; render();
+  });
+
+  // Modals
+  const closeModal = () => { ui.modalJuzNum = null; ui.modal = null; render(); };
+  document.getElementById('close-modal-btn')?.addEventListener('click', closeModal);
+  document.getElementById('close-modal-btn-2')?.addEventListener('click', closeModal);
+  document.getElementById('modal-backdrop')?.addEventListener('click', (e) => { if (e.target.id === 'modal-backdrop') closeModal(); });
+
+  document.getElementById('entity-student-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      nameAr: document.getElementById('st-ar').value.trim(), nameEn: document.getElementById('st-en').value.trim(),
+      username: document.getElementById('st-user').value.trim(), password: document.getElementById('st-pass').value.trim(),
+      circleId: document.getElementById('st-circle').value, stage: document.getElementById('st-stage').value, currentJuz: Number(document.getElementById('st-juz').value),
+    };
+    if (!payload.nameAr || !payload.nameEn) return;
+    if (ui.modal?.mode === 'edit') updateStudent(state, ui.modal.id, payload);
+    else { const created = addStudent(state, payload); ui.selectedStudentId = created.id; }
+    await saveState(state); ui.modal = null; showToast(t(ui.lang, 'savedChangesToast')); render();
+  });
+
+  document.getElementById('entity-circle-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = { nameAr: document.getElementById('c-ar').value.trim(), nameEn: document.getElementById('c-en').value.trim(), teacherId: document.getElementById('c-teacher').value };
+    if (!payload.nameAr || !payload.nameEn) return;
+    if (ui.modal?.mode === 'edit') updateCircle(state, ui.modal.id, payload); else addCircle(state, payload);
+    await saveState(state); ui.modal = null; showToast(t(ui.lang, 'savedChangesToast')); render();
+  });
+
+  document.getElementById('entity-teacher-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      nameAr: document.getElementById('tr-ar').value.trim(), nameEn: document.getElementById('tr-en').value.trim(),
+      username: document.getElementById('tr-user').value.trim(), password: document.getElementById('tr-pass').value.trim(),
+      specialty: document.getElementById('tr-spec').value.trim(),
+    };
+    if (!payload.nameAr || !payload.nameEn) return;
+    if (ui.modal?.mode === 'edit') updateTeacher(state, ui.modal.id, payload); else addTeacher(state, payload);
+    await saveState(state); ui.modal = null; showToast(t(ui.lang, 'savedChangesToast')); render();
+  });
+
+  document.getElementById('confirm-delete-btn')?.addEventListener('click', async () => {
+    const m = ui.modal; if (!m) return;
+    if (m.entity === 'student') {
+      const st = state.students.find((s) => s.id === m.id);
+      const reason = document.getElementById('archive-reason-input')?.value?.trim() || '';
+      const analytics = st ? calcStudentAnalytics(st, state.sessions, state.attendance) : null;
+      deleteStudent(state, m.id, { reason, summary: analytics ? { overallMasteryScore: analytics.overallMasteryScore, completedJuzCount: analytics.completedJuzCount, points: analytics.points, sessionsCount: analytics.sessionsCount } : null });
+      await saveState(state); showToast(t(ui.lang, 'studentDeletedToast'));
+    } else if (m.entity === 'circle') {
+      const res = deleteCircle(state, m.id);
+      if (!res.ok) { ui.modal = null; showToast(t(ui.lang, 'cannotDeleteLastCircle')); render(); return; }
+      await saveState(state); showToast(res.reassignedCount > 0 ? t(ui.lang, 'circleDeletedReassignedToast', { count: res.reassignedCount }) : t(ui.lang, 'circleDeletedToast'));
+    } else if (m.entity === 'teacher') {
+      deleteTeacher(state, m.id); await saveState(state); showToast(t(ui.lang, 'teacherDeletedToast'));
+    } else if (m.entity === 'purgeArchive') {
+      permanentlyDeleteArchivedStudent(state, m.id); await saveState(state); showToast(t(ui.lang, 'archivePurgedToast'));
+    } else if (m.entity === 'reset') {
+      state = createSeedState(); await saveState(state); showToast(t(ui.lang, 'resetDemoToast'));
+    }
+    ui.modal = null; render();
+  });
+  document.getElementById('open-cloud-sync-btn')?.addEventListener('click', () => { ui.modal = { type: 'cloudSync' }; render(); });
+  document.getElementById('cloud-sync-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cfg = {
+      url: document.getElementById('cloud-url-input')?.value?.trim() || '',
+      anonKey: document.getElementById('cloud-key-input')?.value?.trim() || '',
+      roomId: document.getElementById('cloud-room-input')?.value?.trim() || 'itqan_main',
+      enabled: true,
+    };
+    if (!cfg.url || !cfg.anonKey) return;
+    saveCloudConfig(cfg);
+    const res = await cloudSync.connect(cfg, state);
+    if (res.ok) showToast(t(ui.lang, 'cloudConnectedToast'));
+    render();
+  });
+  document.getElementById('cloud-disconnect-btn')?.addEventListener('click', () => {
+    clearCloudConfig();
+    cloudSync.stop();
+    showToast(t(ui.lang, 'cloudDisconnectedToast'));
+    render();
+  });
+  document.getElementById('cloud-push-now-btn')?.addEventListener('click', async () => {
+    const res = await cloudSync.pushStateNow(state);
+    if (res.ok) showToast(t(ui.lang, 'savedChangesToast'));
+    render();
+  });
+  document.getElementById('cloud-pull-now-btn')?.addEventListener('click', async () => {
+    const res = await cloudSync.pullState();
+    if (res.ok) showToast(t(ui.lang, 'cloudRemoteUpdatedToast'));
+    render();
+  });
+  document.getElementById('copy-cloud-sql-btn')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(SUPABASE_SETUP_SQL); } catch {
+      const el = document.getElementById('cloud-sql-box'); if (el) { el.select(); document.execCommand('copy'); }
+    }
+    showToast(t(ui.lang, 'linkCopied'));
+  });
+  document.getElementById('copy-cloud-link-btn')?.addEventListener('click', async () => {
+    const inp = document.getElementById('cloud-share-url-input');
+    const url = inp?.value || '';
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); } catch {
+      if (inp) { inp.select(); document.execCommand('copy'); }
+    }
+    showToast(t(ui.lang, 'linkCopied'));
+  });
+}
+
+async function checkUrlHashForCloudSync() {
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#sync=')) return false;
+  const cfg = decodeCloudSyncToken(hash);
+  if (!cfg) return false;
+  saveCloudConfig(cfg);
+  try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
+  const res = await cloudSync.connect(cfg, state);
+  if (res.ok) showToast(t(ui.lang, 'cloudAutoLinkedToast'));
+  return true;
+}
+
+async function init() {
+  state = await loadState();
+  checkUrlHashForParentCard();
+
+  window.addEventListener('hashchange', async () => {
+    checkUrlHashForParentCard();
+    await checkUrlHashForCloudSync();
+    render();
+  });
+  window.addEventListener('online', async () => {
+    if (!ui.simulatedOffline && (state.syncQueue || []).length > 0) {
+      const synced = flushSyncQueue(state);
+      await saveState(state);
+      showToast(t(ui.lang, 'syncedToast', { count: synced }));
+    }
+    if (!ui.simulatedOffline && cloudSync.isConnected()) {
+      await cloudSync.pullState();
+    }
+    render();
+  });
+  window.addEventListener('offline', () => render());
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+
+  render();
+  const linkedFromUrl = await checkUrlHashForCloudSync();
+  if (!linkedFromUrl) {
+    const savedCloud = loadCloudConfig();
+    if (savedCloud && savedCloud.enabled !== false && !isOffline()) {
+      cloudSync.connect(savedCloud, state).then(() => render());
+    }
+  }
+  // Load complete 604-page Quran in background so first paint is instant
+  loadMushafData('./data/quran-pages.json')
+    .then((m) => {
+      ui.mushaf = m;
+      if (ui.role === 'mushaf' || ui.showLoggerMushaf) render();
+    })
+    .catch(() => {});
+}
+
+init();

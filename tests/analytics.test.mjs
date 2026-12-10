@@ -1,0 +1,406 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { JUZ_LIST, SURAHS, pageToJuz } from '../js/quran-data.js';
+import {
+  MISTAKE_WEIGHTS,
+  calcWeightedMistakes,
+  calcErrorDensity,
+  calcMasteryScore,
+  calcWeeklyPace,
+  calcStudentAnalytics,
+  calcCircleSummary,
+  buildParentSnapshot,
+  encodeParentSnapshot,
+  decodeParentSnapshot,
+} from '../js/analytics.js';
+import {
+  createSeedState,
+  enqueueOfflineAction,
+  flushSyncQueue,
+  addTeacher,
+  updateTeacher,
+  deleteTeacher,
+  addCircle,
+  updateCircle,
+  deleteCircle,
+  addStudent,
+  updateStudent,
+  deleteStudent,
+  restoreArchivedStudent,
+  permanentlyDeleteArchivedStudent,
+  authenticateUser,
+  getScopedData,
+} from '../js/storage.js';
+import {
+  STAGES,
+  normalizeStage,
+  buildTemplateWorkbookXlsx,
+  buildFullWorkbookXlsx,
+  parseImportFile,
+  importWorkbookToState,
+} from '../js/excel-io.js';
+import {
+  EXPECTED_QURAN_SHA256,
+  normalizeArabicForSearch,
+  searchQuranAyahs,
+  matchAudioFileToSurah,
+  mapAudioFilesToSurahs,
+} from '../js/mushaf.js';
+import fs from 'node:fs';
+
+test('Madinah Mushaf dataset covers 30 Juz, 114 Surahs, and 604 pages accurately', () => {
+  assert.equal(JUZ_LIST.length, 30);
+  assert.equal(SURAHS.length, 114);
+  const totalPages = JUZ_LIST.reduce((acc, j) => acc + j.totalPages, 0);
+  assert.equal(totalPages, 604);
+  assert.equal(pageToJuz(1), 1);
+  assert.equal(pageToJuz(21), 1);
+  assert.equal(pageToJuz(22), 2);
+  assert.equal(pageToJuz(582), 30);
+  assert.equal(pageToJuz(604), 30);
+});
+
+test('Weighted mistake formula matches exact specification (0.85, 0.50, 0.25, 0.05)', () => {
+  assert.deepEqual(MISTAKE_WEIGHTS, {
+    memoryGap: 0.85,
+    linkage: 0.50,
+    tajweed: 0.25,
+    selfCorrection: 0.05,
+  });
+
+  // 1 of each = 0.85 + 0.50 + 0.25 + 0.05 = 1.65
+  const wt = calcWeightedMistakes({ memoryGap: 1, linkage: 1, tajweed: 1, selfCorrection: 1 });
+  assert.equal(wt, 1.65);
+
+  // Error density over 2 pages = 0.825
+  const density = calcErrorDensity(wt, 2);
+  assert.equal(density, 0.825);
+
+  // Mastery score = 100 - 0.825 * 20 = 83.5
+  const mastery = calcMasteryScore(density);
+  assert.equal(mastery, 83.5);
+
+  // Zero mistakes => 100%
+  assert.equal(calcMasteryScore(0), 100);
+
+  // Extreme mistakes clamp cleanly at 0%
+  assert.equal(calcMasteryScore(10), 0);
+});
+
+test('Weekly pace and Juz completion date estimation compute accurately', () => {
+  const refDate = new Date('2026-12-10T12:00:00Z');
+  const student = {
+    id: 'test1',
+    nameAr: 'طالب تجريبي',
+    nameEn: 'Test Student',
+    circleId: 'c1',
+    completedJuz: [30],
+    currentJuz: 29, // 20 pages total
+    currentJuzBasePages: 4,
+  };
+
+  // 2 weeks of Hifz: 8 pages total across 14 days => 4.0 pages/week
+  // Total completed in Juz 29 = 4 base + 8 logged = 12 pages; 8 pages remaining
+  // At 4.0 pages/week => 2 weeks => 14 days => 2026-12-24
+  const sessions = [
+    { id: 'a', studentId: 'test1', date: '2026-12-09', type: 'hifz', surahNum: 67, startPage: 562, endPage: 565, pagesRecited: 4, juz: 29, mistakes: { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 } },
+    { id: 'b', studentId: 'test1', date: '2026-11-27', type: 'hifz', surahNum: 68, startPage: 566, endPage: 569, pagesRecited: 4, juz: 29, mistakes: { memoryGap: 0, linkage: 0, tajweed: 1, selfCorrection: 0 } },
+  ];
+
+  const pace = calcWeeklyPace(sessions, refDate);
+  assert.equal(pace.pagesPerWeek, 4);
+
+  const analytics = calcStudentAnalytics(student, sessions, [], refDate);
+  assert.equal(analytics.activeJuz.pagesCompleted, 12);
+  assert.equal(analytics.activeJuz.pagesRemaining, 8);
+  assert.equal(analytics.estimatedDaysRemaining, 14);
+  assert.equal(analytics.estimatedCompletionDate, '2026-12-24');
+  assert.equal(analytics.completedJuzCount, 1);
+  assert.ok(analytics.badges.find((b) => b.id === 'juz_amma').unlocked);
+  assert.ok(analytics.badges.find((b) => b.id === 'rising_pace').unlocked);
+});
+
+test('Parent progress card snapshot encodes and decodes Arabic UTF-8 losslessly', () => {
+  const seed = createSeedState();
+  const student = seed.students[0];
+  const circle = seed.circles.find((c) => c.id === student.circleId);
+  const analytics = calcStudentAnalytics(student, seed.sessions, seed.attendance);
+
+  const snapshot = buildParentSnapshot(
+    student,
+    analytics,
+    { ar: circle.nameAr, en: circle.nameEn },
+    { ar: circle.teacherAr, en: circle.teacherEn },
+    '2026-12-10'
+  );
+
+  const token = encodeParentSnapshot(snapshot);
+  assert.ok(token.length > 50);
+  assert.ok(!token.includes('+'));
+  assert.ok(!token.includes('/'));
+
+  const decoded = decodeParentSnapshot(`#parent=${token}`);
+  assert.ok(decoded);
+  assert.equal(decoded.s.nAr, student.nameAr);
+  assert.equal(decoded.s.nEn, student.nameEn);
+  assert.equal(decoded.m.ms, analytics.overallMasteryScore);
+  assert.equal(decoded.jm.length, 30);
+});
+
+test('Offline sync queue records queued items and flushes cleanly when reconnected', () => {
+  const state = createSeedState();
+  const offlineSession = {
+    id: 'offline_1',
+    studentId: 'st1',
+    date: '2026-12-10',
+    type: 'hifz',
+    surahNum: 42,
+    startPage: 490,
+    endPage: 490,
+    pagesRecited: 1,
+    juz: 25,
+    mistakes: { memoryGap: 0, linkage: 0, tajweed: 1, selfCorrection: 0 },
+    syncStatus: 'queued',
+  };
+  state.sessions.unshift(offlineSession);
+  enqueueOfflineAction(state, 'ADD_SESSION', offlineSession);
+
+  assert.equal(state.syncQueue.length, 1);
+  assert.equal(state.sessions[0].syncStatus, 'queued');
+
+  const syncedCount = flushSyncQueue(state);
+  assert.equal(syncedCount, 1);
+  assert.equal(state.syncQueue.length, 0);
+  assert.equal(state.sessions[0].syncStatus, 'synced');
+});
+
+test('CRUD operations for Teachers, Circles (Halaqahs), and Students preserve referential integrity', () => {
+  const state = createSeedState();
+
+  // Add & update teacher
+  const t3 = addTeacher(state, { nameAr: 'الشيخ سعيد', nameEn: 'Sheikh Saeed', specialty: 'حفص' });
+  assert.equal(state.teachers.length, 3);
+  updateTeacher(state, t3.id, { nameAr: 'الشيخ سعيد العمري', nameEn: 'Sheikh Saeed Al-Amri', specialty: 'حفص وشعبة' });
+
+  // Add & update circle assigned to t3
+  const c3 = addCircle(state, { nameAr: 'حلقة عثمان', nameEn: 'Uthman Circle', teacherId: t3.id });
+  assert.equal(state.circles.length, 3);
+  assert.equal(c3.teacherId, t3.id);
+  updateCircle(state, c3.id, { nameAr: 'حلقة عثمان بن عفان', nameEn: 'Uthman ibn Affan Circle', teacherId: t3.id });
+
+  // Add, update & delete student
+  const stNew = addStudent(state, { nameAr: 'بلال', nameEn: 'Bilal', circleId: c3.id, currentJuz: 30 });
+  assert.equal(state.students.length, 6);
+  updateStudent(state, stNew.id, { nameAr: 'بلال أحمد', nameEn: 'Bilal Ahmad', circleId: c3.id, currentJuz: 29 });
+  assert.equal(stNew.currentJuz, 29);
+
+  // Deleting circle c3 reassigns its student to another circle
+  const res = deleteCircle(state, c3.id);
+  assert.equal(res.ok, true);
+  assert.equal(res.reassignedCount, 1);
+  assert.notEqual(stNew.circleId, c3.id);
+
+  // Deleting teacher clears teacherId on assigned circles
+  deleteTeacher(state, 't1');
+  assert.equal(state.circles.find((c) => c.id === 'c1').teacherId, '');
+
+  // Deleting student cleans up sessions & attendance
+  deleteStudent(state, 'st1');
+  assert.equal(state.students.find((s) => s.id === 'st1'), undefined);
+  assert.equal(state.sessions.filter((s) => s.studentId === 'st1').length, 0);
+  assert.equal(state.attendance.filter((a) => a.studentId === 'st1').length, 0);
+
+  // Cannot delete last circle if students remain
+  deleteCircle(state, 'c2');
+  const blocked = deleteCircle(state, 'c1');
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reason, 'last_circle_has_students');
+});
+
+test('Deleting a student archives all profile, recitation, and attendance data and restores losslessly', () => {
+  const state = createSeedState();
+  const origSessionsCount = state.sessions.filter((s) => s.studentId === 'st1').length;
+  const origAttCount = state.attendance.filter((a) => a.studentId === 'st1').length;
+  assert.ok(origSessionsCount > 0 && origAttCount > 0);
+
+  const archived = deleteStudent(state, 'st1', { reason: 'انتقال لمدرسة أخرى' });
+  assert.ok(archived);
+  assert.equal(state.students.some((s) => s.id === 'st1'), false);
+  assert.equal(state.sessions.filter((s) => s.studentId === 'st1').length, 0);
+  assert.equal(state.archivedStudents.length, 1);
+  assert.equal(state.archivedStudents[0].reason, 'انتقال لمدرسة أخرى');
+  assert.equal(state.archivedStudents[0].sessions.length, origSessionsCount);
+  assert.equal(state.archivedStudents[0].attendance.length, origAttCount);
+
+  // Restore student and verify every session & attendance record returns
+  const restored = restoreArchivedStudent(state, archived.archiveId);
+  assert.ok(restored);
+  assert.equal(state.archivedStudents.length, 0);
+  assert.equal(state.students.some((s) => s.id === 'st1'), true);
+  assert.equal(state.sessions.filter((s) => s.studentId === 'st1').length, origSessionsCount);
+  assert.equal(state.attendance.filter((a) => a.studentId === 'st1').length, origAttCount);
+
+  // Archive again then permanently purge
+  const archived2 = deleteStudent(state, 'st1');
+  permanentlyDeleteArchivedStudent(state, archived2.archiveId);
+  assert.equal(state.archivedStudents.length, 0);
+});
+
+test('Multi-sheet Excel (.xlsx) & JSON Backup export/import handles Teachers, Circles, Students, Recitations & Attendance', async () => {
+  assert.equal(STAGES.length, 3);
+  assert.equal(normalizeStage('1. ابتدائي'), 'primary');
+  assert.equal(normalizeStage('2. متوسط'), 'intermediate');
+  assert.equal(normalizeStage('3. ثانوي+جامعة'), 'secondary_uni');
+
+  // 1. Test 3-sheet Template import (Teachers + Circles + Students)
+  const tplBytes = buildTemplateWorkbookXlsx('ar');
+  assert.equal(tplBytes[0], 0x50); // 'P'
+  assert.equal(tplBytes[1], 0x4b); // 'K'
+
+  const parsedTpl = await parseImportFile('template.xlsx', tplBytes.buffer);
+  assert.equal(parsedTpl.kind, 'workbook');
+  assert.equal(parsedTpl.sheets.length, 3);
+
+  const state = createSeedState();
+  const tplRes = importWorkbookToState(state, parsedTpl);
+  assert.equal(tplRes.teachersAdded, 2);
+  assert.equal(tplRes.circlesAdded, 2);
+  assert.equal(tplRes.studentsAdded, 3);
+  const newTeacher = state.teachers.find((t) => t.username === 'salman');
+  assert.ok(newTeacher);
+  const newCircle = state.circles.find((c) => c.nameAr === 'حلقة عمر بن الخطاب');
+  assert.ok(newCircle);
+  assert.equal(newCircle.teacherId, newTeacher.id);
+  assert.equal(state.students.find((s) => s.nameAr === 'خالد فهد السبيعي').stage, 'primary');
+  assert.equal(state.students.find((s) => s.nameAr === 'أنس ناصر الدوسري').stage, 'intermediate');
+  assert.equal(state.students.find((s) => s.nameAr === 'معاذ علي المالكي').stage, 'secondary_uni');
+  assert.deepEqual(state.students.find((s) => s.nameAr === 'أنس ناصر الدوسري').completedJuz, [30, 29]);
+
+  // 2. Test full 6-sheet Excel round-trip into an empty state
+  const sum = calcCircleSummary(state.students, state.sessions, state.attendance);
+  const getC = (id) => state.circles.find((c) => c.id === id) || state.circles[0];
+  const getT = (c) => state.teachers.find((t) => t.id === c.teacherId)?.nameAr || '';
+  const getS = (n) => `${n}. ${SURAHS.find((x) => x.num === n)?.nameAr || n}`;
+  const fullBytes = buildFullWorkbookXlsx(state, sum, getC, getT, getS, 'ar');
+  const parsedFull = await parseImportFile('full.xlsx', fullBytes.buffer);
+  assert.equal(parsedFull.sheets.length, 6);
+
+  const emptyState = { version: 4, supervisor: { username: 'ali ali', password: '777' }, teachers: [], circles: [], students: [], sessions: [], attendance: [], archivedStudents: [], syncQueue: [] };
+  const fullRes = importWorkbookToState(emptyState, parsedFull);
+  assert.equal(fullRes.teachersAdded, state.teachers.length);
+  assert.equal(fullRes.circlesAdded, state.circles.length);
+  assert.equal(fullRes.studentsAdded, state.students.length);
+  assert.equal(fullRes.sessionsAdded, state.sessions.length);
+  assert.equal(fullRes.attendanceAdded, state.attendance.length);
+  assert.equal(emptyState.teachers.find((t) => t.username === 'abdullah')?.password, '123');
+});
+
+test('User authentication (Supervisor ali ali / 777 & Teacher Halaqah scoping) works securely', () => {
+  const state = createSeedState();
+
+  // Supervisor login: exact username 'ali ali' and password '777'
+  const sup = authenticateUser(state, 'ali ali', '777');
+  assert.ok(sup);
+  assert.equal(sup.role, 'supervisor');
+  assert.equal(authenticateUser(state, 'ali ali', 'wrong'), null);
+
+  // Supervisor sees all circles and all students
+  const supScope = getScopedData(state, sup);
+  assert.equal(supScope.circles.length, 2);
+  assert.equal(supScope.students.length, 5);
+
+  // Teacher login: abdullah / 123 sees ONLY his Halaqah (c1) and its 3 students
+  const t1 = authenticateUser(state, 'abdullah', '123');
+  assert.ok(t1);
+  assert.equal(t1.role, 'teacher');
+  const t1Scope = getScopedData(state, t1);
+  assert.equal(t1Scope.circles.length, 1);
+  assert.equal(t1Scope.circles[0].id, 'c1');
+  assert.equal(t1Scope.students.length, 3);
+  assert.ok(t1Scope.students.every((s) => s.circleId === 'c1'));
+
+  // Student login: omar / 123 sees ONLY himself
+  const st = authenticateUser(state, 'omar', '123');
+  assert.ok(st);
+  assert.equal(st.role, 'student');
+  const stScope = getScopedData(state, st);
+  assert.equal(stScope.students.length, 1);
+  assert.equal(stScope.students[0].id, 'st1');
+});
+
+test('Complete 604-page Quran dataset loads all 6,236 Ayahs and supports diacritic-insensitive Arabic search', () => {
+  const mushaf = JSON.parse(fs.readFileSync(new URL('../data/quran-pages.json', import.meta.url), 'utf8'));
+  assert.equal(mushaf.totalSurahs, 114);
+  assert.equal(mushaf.totalAyahs, 6236);
+  assert.equal(mushaf.totalPages, 604);
+  assert.equal(EXPECTED_QURAN_SHA256, 'C2FA8D93A7C4F689B58EB32756E1AE56CD1B7CE4826F63E09723BE8B092224FB');
+
+  assert.equal(normalizeArabicForSearch('ٱلْحَمْدُ لِلَّهِ'), 'الحمد لله');
+  const hits = searchQuranAyahs(mushaf, 'قل هو الله احد', 5);
+  assert.ok(hits.length >= 1);
+  assert.equal(hits[0].surahNum, 112);
+  assert.equal(hits[0].page, 604);
+});
+
+test('Quran audio file matcher links numbered/Arabic/English audio files to Surahs and Teacher can browse other Halaqahs read-only', () => {
+  // Audio matching tests
+  assert.equal(matchAudioFileToSurah('001.mp3', SURAHS), 1);
+  assert.equal(matchAudioFileToSurah('114.mp3', SURAHS), 114);
+  assert.equal(matchAudioFileToSurah('036_Yasin.mp3', SURAHS), 36);
+  assert.equal(matchAudioFileToSurah('٠٠٢_البقرة.mp3', SURAHS), 2);
+  assert.equal(matchAudioFileToSurah('سورة الفاتحة.mp3', SURAHS), 1);
+  assert.equal(matchAudioFileToSurah('سورة الإخلاص.mp3', SURAHS), 112);
+
+  const mapped = mapAudioFilesToSurahs(
+    [
+      { name: '001.mp3', type: 'audio/mpeg', size: 1000, webkitRelativePath: 'quran-mp3/001.mp3' },
+      { name: '112_الإخلاص.mp3', type: 'audio/mpeg', size: 800, webkitRelativePath: 'quran-mp3/112_الإخلاص.mp3' },
+      { name: 'readme.txt', type: 'text/plain', size: 50 },
+    ],
+    SURAHS
+  );
+  assert.equal(mapped.matchedCount, 2);
+  assert.equal(mapped.totalFiles, 2);
+  assert.equal(mapped.folderName, 'quran-mp3');
+  assert.ok(mapped.map[1]);
+  assert.ok(mapped.map[112]);
+
+  // Teacher default own-Halaqah scoping vs cross-Halaqah browsing
+  const state = createSeedState();
+  const t1 = authenticateUser(state, 'abdullah', '123');
+  const ownScope = getScopedData(state, t1);
+  assert.equal(ownScope.isReadOnlyView, false);
+  assert.equal(ownScope.circles.length, 1);
+  assert.equal(ownScope.circles[0].id, 'c1');
+  assert.equal(ownScope.students.length, 3);
+
+  const otherScope = getScopedData(state, t1, 'c2');
+  assert.equal(otherScope.isReadOnlyView, true);
+  assert.equal(otherScope.circles.length, 1);
+  assert.equal(otherScope.circles[0].id, 'c2');
+  assert.equal(otherScope.students.length, 2);
+  assert.equal(otherScope.ownCircles[0].id, 'c1');
+});
+
+test('Real-time Cloud Sync link encoding/decoding and Supabase schema are valid', async () => {
+  const { encodeCloudSyncLink, decodeCloudSyncToken, SUPABASE_SETUP_SQL } = await import('../js/cloud-sync.js');
+  assert.ok(SUPABASE_SETUP_SQL.includes('create table if not exists public.itqan_sync'));
+  assert.ok(SUPABASE_SETUP_SQL.includes('supabase_realtime'));
+
+  const link = encodeCloudSyncLink(
+    { url: 'https://demo123.supabase.co/', anonKey: 'sb_publishable_test_key_123', roomId: 'center_north' },
+    'https://calm999.github.io/itqan-halaqah/'
+  );
+  assert.ok(link.startsWith('https://calm999.github.io/itqan-halaqah/#sync='));
+  const decoded = decodeCloudSyncToken(link.split('#')[1]);
+  assert.deepEqual(decoded, {
+    url: 'https://demo123.supabase.co',
+    anonKey: 'sb_publishable_test_key_123',
+    roomId: 'center_north',
+    enabled: true,
+  });
+});
+
+
+

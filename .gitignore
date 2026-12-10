@@ -1,0 +1,7 @@
+# Large local MP3 cache (825 MB) — online app streams Sheikh Ali Al-Hudhaifi directly from suratmp3.com
+# Users can also link their own local MP3 folder offline inside the app.
+audio/
+exports/
+.DS_Store
+node_modules/
+*.log
