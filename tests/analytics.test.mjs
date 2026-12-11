@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { JUZ_LIST, SURAHS, pageToJuz } from '../js/quran-data.js';
+import { JUZ_LIST, SURAHS, pageToJuz, getSurahsInJuz } from '../js/quran-data.js';
 import {
   MISTAKE_WEIGHTS,
   calcWeightedMistakes,
@@ -678,6 +678,32 @@ test('estimateProgressForAyah round-trips through estimateAyahAtProgress and mul
   assert.equal(nextAfter112?.page, 604);
   assert.equal(nextAfter112?.key, '113:1');
 });
+
+test('All 30 Juz use Surah-range names from Mushaf index while preserving openingAr/openingEn', () => {
+  assert.equal(JUZ_LIST[0].ar, 'الفاتحة – البقرة');
+  assert.equal(JUZ_LIST[0].en, 'Al-Fatihah – Al-Baqarah');
+  assert.equal(JUZ_LIST[1].ar, 'البقرة');
+  assert.equal(JUZ_LIST[4].ar, 'النساء');
+  assert.equal(JUZ_LIST[25].ar, 'الأحقاف – الذاريات');
+  assert.equal(JUZ_LIST[28].ar, 'الملك – المرسلات');
+  assert.equal(JUZ_LIST[29].ar, 'النبأ – الناس');
+  assert.equal(JUZ_LIST[29].en, 'An-Naba – An-Nas');
+
+  for (const j of JUZ_LIST) {
+    assert.ok(j.openingAr && j.openingAr.length > 0);
+    assert.ok(j.openingEn && j.openingEn.length > 0);
+  }
+
+  const juz26Surahs = getSurahsInJuz(26);
+  assert.equal(juz26Surahs[0].num, 46);
+  assert.equal(juz26Surahs[juz26Surahs.length - 1].num, 51);
+
+  const juz30Surahs = getSurahsInJuz(30);
+  assert.equal(juz30Surahs.length, 37);
+  assert.equal(juz30Surahs[0].num, 78);
+  assert.equal(juz30Surahs[juz30Surahs.length - 1].num, 114);
+});
+
 
 
 

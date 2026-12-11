@@ -119,7 +119,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v9';
+const APP_VERSION = 'v10';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -940,6 +940,8 @@ function highlightSurahInDom(surahNum) {
       const pill = el.querySelector('[data-surah-playing-pill]');
       if (pill) pill.hidden = false;
     });
+    const audioHeading = document.getElementById('audio-surah-heading');
+    if (audioHeading) audioHeading.textContent = getSurahName(sNum);
   }
   updateInlinePlayButtonUi();
 }
@@ -1382,7 +1384,7 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
     <div class="card" style="padding: ${compact ? '12px' : '14px 16px'}; border-color: var(--primary); background: var(--surface-subtle);">
       <div class="card-header" style="margin-bottom: 10px;">
         <div>
-          <h3 class="card-title" style="font-size: 14px;">🔊 ${escapeHtml(t(ui.lang, showSurahSelect ? 'studentAudioTitle' : 'audioTitle'))} — <span style="color: var(--primary);">${escapeHtml(getSurahName(s.num))}</span></h3>
+          <h3 class="card-title" style="font-size: 14px;">🔊 ${escapeHtml(t(ui.lang, showSurahSelect ? 'studentAudioTitle' : 'audioTitle'))} — <span id="audio-surah-heading" style="color: var(--primary);">${escapeHtml(getSurahName(s.num))}</span></h3>
           ${
             localCount > 0
               ? `<div class="muted" style="font-size: 12px; color: var(--primary); font-weight: 600;">${escapeHtml(t(ui.lang, 'audioLinkedBadge', { count: localCount }))}${ui.localAudioFolderName ? ` (${escapeHtml(ui.localAudioFolderName)})` : ''}</div>`
@@ -1479,7 +1481,7 @@ function renderMushafView() {
               ${SURAHS.map((s) => `<option value="${s.startPage}" ${ui.mushafPage >= s.startPage && ui.mushafPage <= s.endPage ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? `${s.num}. ${s.ar}` : `${s.num}. ${s.en}`)}</option>`).join('')}
             </select>
             <select id="mushaf-juz-jump" class="select" style="width:auto; padding:6px 10px; font-size:12px;">
-              ${JUZ_LIST.map((j) => `<option value="${j.startPage}" ${pageToJuz(ui.mushafPage) === j.num ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'juzLabel'))} ${j.num}</option>`).join('')}
+              ${JUZ_LIST.map((j) => `<option value="${j.startPage}" ${pageToJuz(ui.mushafPage) === j.num ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'juzLabel'))} ${j.num} — ${escapeHtml(ui.lang === 'ar' ? j.ar : j.en)}</option>`).join('')}
             </select>
             <input id="mushaf-page-input" type="number" min="1" max="604" value="${ui.mushafPage}" class="input" style="width: 78px; padding:6px 8px;" />
             <button type="button" class="btn btn-sm" id="mushaf-font-dec">A−</button>
@@ -2879,7 +2881,7 @@ function renderParentCardMarkup(snapshot, isStandaloneReadOnly) {
             <strong style="font-size: 14px;">${escapeHtml(t(ui.lang, 'juzOverviewParent'))}</strong>
             <span class="muted">${m.cjc}/30 ${escapeHtml(t(ui.lang, 'completedJuzLabel'))} · ${m.pts.toLocaleString()} ${escapeHtml(t(ui.lang, 'pointsLabel'))} · ${escapeHtml(t(ui.lang, 'avgAttendance'))}: ${m.ar}%</span>
           </div>
-          <div class="mini-juz-strip">${snapshot.jm.split('').map((code, idx) => `<div class="mini-juz-cell ${code}" title="${escapeHtml(t(ui.lang, 'juzLabel'))} ${idx + 1}">${idx + 1}</div>`).join('')}</div>
+          <div class="mini-juz-strip">${snapshot.jm.split('').map((code, idx) => `<div class="mini-juz-cell ${code}" title="${escapeHtml(t(ui.lang, 'juzLabel'))} ${idx + 1} — ${escapeHtml(ui.lang === 'ar' ? JUZ_LIST[idx].ar : JUZ_LIST[idx].en)}">${idx + 1}</div>`).join('')}</div>
         </div>
         ${snapshot.bd && snapshot.bd.length > 0 ? `<div><strong style="font-size: 14px; display: block; margin-bottom: 8px;">${escapeHtml(t(ui.lang, 'badgesTitle'))}</strong><div class="row-wrap">${snapshot.bd.map((id) => `<span class="badge" style="background: var(--gold-soft); color: var(--gold); border: 1px solid var(--border-strong);">${ICONS.award} ${escapeHtml(t(ui.lang, `badges.${id}.name`))}</span>`).join('')}</div></div>` : ''}
         <div>
@@ -3101,7 +3103,7 @@ function renderModals() {
               <div class="form-field">
                 <label for="ex-juz">${escapeHtml(t(ui.lang, 'juzLabel'))}</label>
                 <select id="ex-juz" class="select">
-                  ${JUZ_LIST.slice().reverse().map((j) => `<option value="${j.num}" ${j.num === (defSt?.currentJuz || 30) ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'juzLabel'))} ${j.num}</option>`).join('')}
+                  ${JUZ_LIST.slice().reverse().map((j) => `<option value="${j.num}" ${j.num === (defSt?.currentJuz || 30) ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'juzLabel'))} ${j.num} — ${escapeHtml(ui.lang === 'ar' ? j.ar : j.en)}</option>`).join('')}
                 </select>
               </div>
             </div>

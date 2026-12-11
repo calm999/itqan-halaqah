@@ -1,38 +1,5 @@
 // Complete Madinah Mushaf (604 pages) metadata: 30 Juz & 114 Surahs (Arabic + English)
 
-export const JUZ_LIST = [
-  { num: 1, ar: 'الم', en: 'Alif Lam Mim', startPage: 1, endPage: 21, startSurah: 1, endSurah: 2 },
-  { num: 2, ar: 'سيقول', en: 'Sayaqul', startPage: 22, endPage: 41, startSurah: 2, endSurah: 2 },
-  { num: 3, ar: 'تلك الرسل', en: 'Tilkal Rusul', startPage: 42, endPage: 61, startSurah: 2, endSurah: 3 },
-  { num: 4, ar: 'لن تنالوا', en: 'Lan Tanalu', startPage: 62, endPage: 81, startSurah: 3, endSurah: 4 },
-  { num: 5, ar: 'والمحصنات', en: 'Wal Muhsanat', startPage: 82, endPage: 101, startSurah: 4, endSurah: 4 },
-  { num: 6, ar: 'لا يحب الله', en: 'La Yuhibbullah', startPage: 102, endPage: 121, startSurah: 4, endSurah: 5 },
-  { num: 7, ar: 'وإذا سمعوا', en: 'Wa Idha Samiu', startPage: 122, endPage: 141, startSurah: 5, endSurah: 6 },
-  { num: 8, ar: 'ولو أننا', en: 'Wa Law Annana', startPage: 142, endPage: 161, startSurah: 6, endSurah: 7 },
-  { num: 9, ar: 'قال الملأ', en: 'Qalal Mala', startPage: 162, endPage: 181, startSurah: 7, endSurah: 8 },
-  { num: 10, ar: 'واعلموا', en: 'Wa Alamu', startPage: 182, endPage: 201, startSurah: 8, endSurah: 9 },
-  { num: 11, ar: 'يعتذرون', en: 'Yatadhirun', startPage: 202, endPage: 221, startSurah: 9, endSurah: 11 },
-  { num: 12, ar: 'وما من دابة', en: 'Wa Ma Min Dabbah', startPage: 222, endPage: 241, startSurah: 11, endSurah: 12 },
-  { num: 13, ar: 'وما أبرئ', en: 'Wa Ma Ubarri', startPage: 242, endPage: 261, startSurah: 12, endSurah: 14 },
-  { num: 14, ar: 'ربما', en: 'Rubama', startPage: 262, endPage: 281, startSurah: 15, endSurah: 16 },
-  { num: 15, ar: 'سبحان الذي', en: 'Subhanalladhi', startPage: 282, endPage: 301, startSurah: 17, endSurah: 18 },
-  { num: 16, ar: 'قال ألم', en: 'Qala Alam', startPage: 302, endPage: 321, startSurah: 18, endSurah: 20 },
-  { num: 17, ar: 'اقترب للناس', en: 'Iqtaraba', startPage: 322, endPage: 341, startSurah: 21, endSurah: 22 },
-  { num: 18, ar: 'قد أفلح', en: 'Qad Aflaha', startPage: 342, endPage: 361, startSurah: 23, endSurah: 25 },
-  { num: 19, ar: 'وقال الذين', en: 'Wa Qalalladhina', startPage: 362, endPage: 381, startSurah: 25, endSurah: 27 },
-  { num: 20, ar: 'أمن خلق', en: 'Amman Khalaqa', startPage: 382, endPage: 401, startSurah: 27, endSurah: 29 },
-  { num: 21, ar: 'اتل ما أوحي', en: 'Utlu Ma Uhiya', startPage: 402, endPage: 421, startSurah: 29, endSurah: 33 },
-  { num: 22, ar: 'ومن يقنت', en: 'Wa Man Yaqnut', startPage: 422, endPage: 441, startSurah: 33, endSurah: 36 },
-  { num: 23, ar: 'وما لي', en: 'Wa Ma Liya', startPage: 442, endPage: 461, startSurah: 36, endSurah: 39 },
-  { num: 24, ar: 'فمن أظلم', en: 'Faman Azlam', startPage: 462, endPage: 481, startSurah: 39, endSurah: 41 },
-  { num: 25, ar: 'إليه يرد', en: 'Ilayhi Yuraddu', startPage: 482, endPage: 501, startSurah: 41, endSurah: 45 },
-  { num: 26, ar: 'حم', en: 'Ha Mim', startPage: 502, endPage: 521, startSurah: 46, endSurah: 51 },
-  { num: 27, ar: 'قال فما خطبكم', en: 'Qala Fama Khatbukum', startPage: 522, endPage: 541, startSurah: 51, endSurah: 57 },
-  { num: 28, ar: 'قد سمع الله', en: 'Qad Sami Allah', startPage: 542, endPage: 561, startSurah: 58, endSurah: 66 },
-  { num: 29, ar: 'تبارك الذي', en: 'Tabarakalladhi', startPage: 562, endPage: 581, startSurah: 67, endSurah: 77 },
-  { num: 30, ar: 'عمّ', en: 'Amma', startPage: 582, endPage: 604, startSurah: 78, endSurah: 114 },
-].map((j) => ({ ...j, totalPages: j.endPage - j.startPage + 1 }));
-
 // [num, arabicName, englishName, startPage, endPage]
 const RAW_SURAHS = [
   [1, 'الفاتحة', 'Al-Fatihah', 1, 1],
@@ -151,6 +118,54 @@ const RAW_SURAHS = [
   [114, 'الناس', 'An-Nas', 604, 604],
 ];
 
+const RAW_SURAH_MAP = new Map(RAW_SURAHS.map(([num, ar, en]) => [num, { ar, en }]));
+
+const RAW_JUZ_LIST = [
+  { num: 1, openingAr: 'الم', openingEn: 'Alif Lam Mim', startPage: 1, endPage: 21, startSurah: 1, endSurah: 2 },
+  { num: 2, openingAr: 'سيقول', openingEn: 'Sayaqul', startPage: 22, endPage: 41, startSurah: 2, endSurah: 2 },
+  { num: 3, openingAr: 'تلك الرسل', openingEn: 'Tilkal Rusul', startPage: 42, endPage: 61, startSurah: 2, endSurah: 3 },
+  { num: 4, openingAr: 'لن تنالوا', openingEn: 'Lan Tanalu', startPage: 62, endPage: 81, startSurah: 3, endSurah: 4 },
+  { num: 5, openingAr: 'والمحصنات', openingEn: 'Wal Muhsanat', startPage: 82, endPage: 101, startSurah: 4, endSurah: 4 },
+  { num: 6, openingAr: 'لا يحب الله', openingEn: 'La Yuhibbullah', startPage: 102, endPage: 121, startSurah: 4, endSurah: 5 },
+  { num: 7, openingAr: 'وإذا سمعوا', openingEn: 'Wa Idha Samiu', startPage: 122, endPage: 141, startSurah: 5, endSurah: 6 },
+  { num: 8, openingAr: 'ولو أننا', openingEn: 'Wa Law Annana', startPage: 142, endPage: 161, startSurah: 6, endSurah: 7 },
+  { num: 9, openingAr: 'قال الملأ', openingEn: 'Qalal Mala', startPage: 162, endPage: 181, startSurah: 7, endSurah: 8 },
+  { num: 10, openingAr: 'واعلموا', openingEn: 'Wa Alamu', startPage: 182, endPage: 201, startSurah: 8, endSurah: 9 },
+  { num: 11, openingAr: 'يعتذرون', openingEn: 'Yatadhirun', startPage: 202, endPage: 221, startSurah: 9, endSurah: 11 },
+  { num: 12, openingAr: 'وما من دابة', openingEn: 'Wa Ma Min Dabbah', startPage: 222, endPage: 241, startSurah: 11, endSurah: 12 },
+  { num: 13, openingAr: 'وما أبرئ', openingEn: 'Wa Ma Ubarri', startPage: 242, endPage: 261, startSurah: 12, endSurah: 14 },
+  { num: 14, openingAr: 'ربما', openingEn: 'Rubama', startPage: 262, endPage: 281, startSurah: 15, endSurah: 16 },
+  { num: 15, openingAr: 'سبحان الذي', openingEn: 'Subhanalladhi', startPage: 282, endPage: 301, startSurah: 17, endSurah: 18 },
+  { num: 16, openingAr: 'قال ألم', openingEn: 'Qala Alam', startPage: 302, endPage: 321, startSurah: 18, endSurah: 20 },
+  { num: 17, openingAr: 'اقترب للناس', openingEn: 'Iqtaraba', startPage: 322, endPage: 341, startSurah: 21, endSurah: 22 },
+  { num: 18, openingAr: 'قد أفلح', openingEn: 'Qad Aflaha', startPage: 342, endPage: 361, startSurah: 23, endSurah: 25 },
+  { num: 19, openingAr: 'وقال الذين', openingEn: 'Wa Qalalladhina', startPage: 362, endPage: 381, startSurah: 25, endSurah: 27 },
+  { num: 20, openingAr: 'أمن خلق', openingEn: 'Amman Khalaqa', startPage: 382, endPage: 401, startSurah: 27, endSurah: 29 },
+  { num: 21, openingAr: 'اتل ما أوحي', openingEn: 'Utlu Ma Uhiya', startPage: 402, endPage: 421, startSurah: 29, endSurah: 33 },
+  { num: 22, openingAr: 'ومن يقنت', openingEn: 'Wa Man Yaqnut', startPage: 422, endPage: 441, startSurah: 33, endSurah: 36 },
+  { num: 23, openingAr: 'وما لي', openingEn: 'Wa Ma Liya', startPage: 442, endPage: 461, startSurah: 36, endSurah: 39 },
+  { num: 24, openingAr: 'فمن أظلم', openingEn: 'Faman Azlam', startPage: 462, endPage: 481, startSurah: 39, endSurah: 41 },
+  { num: 25, openingAr: 'إليه يرد', openingEn: 'Ilayhi Yuraddu', startPage: 482, endPage: 501, startSurah: 41, endSurah: 45 },
+  { num: 26, openingAr: 'حم', openingEn: 'Ha Mim', startPage: 502, endPage: 521, startSurah: 46, endSurah: 51 },
+  { num: 27, openingAr: 'قال فما خطبكم', openingEn: 'Qala Fama Khatbukum', startPage: 522, endPage: 541, startSurah: 51, endSurah: 57 },
+  { num: 28, openingAr: 'قد سمع الله', openingEn: 'Qad Sami Allah', startPage: 542, endPage: 561, startSurah: 58, endSurah: 66 },
+  { num: 29, openingAr: 'تبارك الذي', openingEn: 'Tabarakalladhi', startPage: 562, endPage: 581, startSurah: 67, endSurah: 77 },
+  { num: 30, openingAr: 'عمّ', openingEn: 'Amma', startPage: 582, endPage: 604, startSurah: 78, endSurah: 114 },
+];
+
+export const JUZ_LIST = RAW_JUZ_LIST.map((j) => {
+  const startS = RAW_SURAH_MAP.get(j.startSurah);
+  const endS = RAW_SURAH_MAP.get(j.endSurah);
+  const ar = j.startSurah === j.endSurah ? startS.ar : `${startS.ar} – ${endS.ar}`;
+  const en = j.startSurah === j.endSurah ? startS.en : `${startS.en} – ${endS.en}`;
+  return {
+    ...j,
+    ar,
+    en,
+    totalPages: j.endPage - j.startPage + 1,
+  };
+});
+
 export function pageToJuz(page) {
   const p = Math.max(1, Math.min(604, Math.round(Number(page) || 1)));
   const found = JUZ_LIST.find((j) => p >= j.startPage && p <= j.endPage);
@@ -176,5 +191,5 @@ export function getJuz(num) {
 
 export function getSurahsInJuz(juzNum) {
   const j = getJuz(juzNum);
-  return SURAHS.filter((s) => s.endPage >= j.startPage && s.startPage <= j.endPage);
+  return SURAHS.filter((s) => s.num >= j.startSurah && s.num <= j.endSurah);
 }
