@@ -271,6 +271,7 @@ export const I18N = {
     restoreSnapshotBtn: 'استعادة هذه النسخة',
     snapshotRestoredToast: 'تمت استعادة النسخة الاحتياطية بنجاح ✓',
     backupSentToast: 'تم إنشاء وإرسال النسخة الاحتياطية اليومية ✓',
+    saveBtn: 'حفظ الإعدادات',
     backupLogTitle: 'سجل النسخ الاحتياطي المرسلة',
     githubActionsCronHint: 'أتمتة يومية 100% عبر GitHub Actions (الساعة 9 مساءً بتوقيت السعودية)',
     // Teacher view
@@ -766,6 +767,7 @@ export const I18N = {
     restoreSnapshotBtn: 'Restore Snapshot',
     snapshotRestoredToast: 'Backup snapshot restored cleanly ✓',
     backupSentToast: 'Daily backup created & dispatched ✓',
+    saveBtn: 'Save Settings',
     backupLogTitle: 'Backup Dispatch History',
     githubActionsCronHint: '100% unattended daily email via GitHub Actions (21:00 KSA / 18:00 UTC)',
     // Teacher view

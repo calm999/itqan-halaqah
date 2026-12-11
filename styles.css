@@ -1179,8 +1179,8 @@ tr:last-child td {
     flex-direction: column;
     justify-content: center;
     gap: 2px;
-    padding: 6px 4px;
-    font-size: 11px;
+    padding: 6px 2px;
+    font-size: 10.5px;
     min-width: 0;
     border-radius: 10px;
     border: none;
