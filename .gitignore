@@ -2,6 +2,7 @@
 # Users can also link their own local MP3 folder offline inside the app.
 audio/
 exports/
+backups/
 .DS_Store
 node_modules/
 *.log

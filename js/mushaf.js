@@ -141,14 +141,14 @@ export async function verifyAndParseUploadedQuran(arrayBuffer) {
 // ---------------- QURAN AUDIO RECITATION & LOCAL FOLDER LINKING ----------------
 
 export const QURAN_RECITERS = [
-  { id: 'hudhaifi_local', nameAr: 'الشيخ علي الحذيفي (محلي محمّل — 64k)', nameEn: 'Sheikh Ali Al-Hudhaifi (Local Downloaded — 64k)', baseUrl: './audio/hudhaifi-46/', fallbackUrl: 'https://dl.suratmp3.com/mp3/reciter/46/64/' },
-  { id: 'hudhaifi_64', nameAr: 'الشيخ علي الحذيفي — حفص (suratmp3 64k)', nameEn: 'Sheikh Ali Al-Hudhaifi — Hafs (suratmp3 64k)', baseUrl: 'https://dl.suratmp3.com/mp3/reciter/46/64/' },
-  { id: 'hudhaifi_128', nameAr: 'الشيخ علي الحذيفي — جودة عالية (128k)', nameEn: 'Sheikh Ali Al-Hudhaifi — High Quality (128k)', baseUrl: 'https://dl.suratmp3.com/mp3/reciter/46/128/' },
-  { id: 'local', nameAr: '📁 المجلد المحلي المربوط من جهازك', nameEn: '📁 Linked Local Folder from Device', baseUrl: '' },
-  { id: 'afasy', nameAr: 'الشيخ مشاري راشد العفاسي', nameEn: 'Sheikh Mishary Al-Afasy', baseUrl: 'https://server8.mp3quran.net/afs/' },
-  { id: 'husary', nameAr: 'الشيخ محمود خليل الحصري', nameEn: 'Sheikh Mahmoud Al-Husary', baseUrl: 'https://server13.mp3quran.net/husr/' },
-  { id: 'minshawi', nameAr: 'الشيخ محمد صديق المنشاوي', nameEn: 'Sheikh Muhammad Al-Minshawi', baseUrl: 'https://server10.mp3quran.net/minsh/' },
-  { id: 'abdulbasit', nameAr: 'الشيخ عبد الباسط عبد الصمد', nameEn: 'Sheikh Abdulbasit Abdussamad', baseUrl: 'https://server7.mp3quran.net/basit/' },
+  { id: 'hudhaifi_local', nameAr: 'الشيخ علي الحذيفي (محلي محمّل — 64k)', nameEn: 'Sheikh Ali Al-Hudhaifi (Local Downloaded — 64k)', baseUrl: './audio/hudhaifi-46/', fallbackUrl: 'https://dl.suratmp3.com/mp3/reciter/46/64/', ayahBaseUrl: 'https://everyayah.com/data/Hudhaify_64kbps/' },
+  { id: 'hudhaifi_64', nameAr: 'الشيخ علي الحذيفي — حفص (suratmp3 64k)', nameEn: 'Sheikh Ali Al-Hudhaifi — Hafs (suratmp3 64k)', baseUrl: 'https://dl.suratmp3.com/mp3/reciter/46/64/', ayahBaseUrl: 'https://everyayah.com/data/Hudhaify_64kbps/' },
+  { id: 'hudhaifi_128', nameAr: 'الشيخ علي الحذيفي — جودة عالية (128k)', nameEn: 'Sheikh Ali Al-Hudhaifi — High Quality (128k)', baseUrl: 'https://dl.suratmp3.com/mp3/reciter/46/128/', ayahBaseUrl: 'https://everyayah.com/data/Hudhaify_128kbps/' },
+  { id: 'local', nameAr: '📁 المجلد المحلي المربوط من جهازك', nameEn: '📁 Linked Local Folder from Device', baseUrl: '', ayahBaseUrl: '' },
+  { id: 'afasy', nameAr: 'الشيخ مشاري راشد العفاسي', nameEn: 'Sheikh Mishary Al-Afasy', baseUrl: 'https://server8.mp3quran.net/afs/', ayahBaseUrl: 'https://everyayah.com/data/Alafasy_64kbps/' },
+  { id: 'husary', nameAr: 'الشيخ محمود خليل الحصري', nameEn: 'Sheikh Mahmoud Al-Husary', baseUrl: 'https://server13.mp3quran.net/husr/', ayahBaseUrl: 'https://everyayah.com/data/Husary_64kbps/' },
+  { id: 'minshawi', nameAr: 'الشيخ محمد صديق المنشاوي', nameEn: 'Sheikh Muhammad Al-Minshawi', baseUrl: 'https://server10.mp3quran.net/minsh/', ayahBaseUrl: 'https://everyayah.com/data/Minshawy_Murattal_128kbps/' },
+  { id: 'abdulbasit', nameAr: 'الشيخ عبد الباسط عبد الصمد', nameEn: 'Sheikh Abdulbasit Abdussamad', baseUrl: 'https://server7.mp3quran.net/basit/', ayahBaseUrl: 'https://everyayah.com/data/Abdul_Basit_Murattal_64kbps/' },
 ];
 
 const ARABIC_INDIC_DIGITS = { '٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9' };
@@ -262,5 +262,115 @@ export function getSurahAudioSource(surahNum, reciterId, localAudioMap = {}) {
     label: `${pad}.mp3`,
     isLocal: rec.id === 'hudhaifi_local',
   };
+}
+
+export function getAyahAudioSource(surahNum, ayahNum, reciterId, allowOnlineFallback = true) {
+  const sNum = Math.max(1, Math.min(114, Math.round(Number(surahNum) || 1)));
+  const aNum = Math.max(1, Math.round(Number(ayahNum) || 1));
+  const rec = QURAN_RECITERS.find((r) => r.id === reciterId) || QURAN_RECITERS[0];
+  let base = rec?.ayahBaseUrl || '';
+  if (!base) {
+    if (!allowOnlineFallback) return null;
+    base = 'https://everyayah.com/data/Hudhaify_64kbps/';
+  }
+  const sss = String(sNum).padStart(3, '0');
+  const aaa = String(aNum).padStart(3, '0');
+  return {
+    url: `${base}${sss}${aaa}.mp3`,
+    label: `${sss}${aaa}.mp3`,
+    key: `${sNum}:${aNum}`,
+    surahNum: sNum,
+    ayahNum: aNum,
+  };
+}
+
+export function getSurahAyahList(mushaf, surahNum) {
+  const target = Math.max(1, Math.min(114, Math.round(Number(surahNum) || 1)));
+  if (!mushaf || !mushaf.pages) return [];
+  const list = [];
+  for (let p = 1; p <= 604; p++) {
+    const ayahs = mushaf.pages[String(p)] || mushaf.pages[p] || [];
+    for (const [sNum, aNum, text] of ayahs) {
+      if (Number(sNum) === target) {
+        const clean = String(text || '').replace(/^\uFEFF/, '');
+        list.push({
+          surahNum: Number(sNum),
+          ayahNum: Number(aNum),
+          page: p,
+          key: `${sNum}:${aNum}`,
+          text: clean,
+          weight: Math.max(12, clean.length),
+        });
+      }
+    }
+  }
+  return list;
+}
+
+export function estimateAyahAtProgress(mushaf, surahNum, progressRatio) {
+  const list = getSurahAyahList(mushaf, surahNum);
+  if (list.length === 0) return null;
+  const ratio = Math.max(0, Math.min(1, Number(progressRatio) || 0));
+  if (ratio <= 0) return { surahNum: list[0].surahNum, ayahNum: list[0].ayahNum, page: list[0].page, key: list[0].key };
+  if (ratio >= 1) {
+    const last = list[list.length - 1];
+    return { surahNum: last.surahNum, ayahNum: last.ayahNum, page: last.page, key: last.key };
+  }
+  const totalWeight = list.reduce((acc, item) => acc + item.weight, 0);
+  const targetWeight = ratio * totalWeight;
+  let cum = 0;
+  for (const item of list) {
+    cum += item.weight;
+    if (cum >= targetWeight) {
+      return { surahNum: item.surahNum, ayahNum: item.ayahNum, page: item.page, key: item.key };
+    }
+  }
+  const last = list[list.length - 1];
+  return { surahNum: last.surahNum, ayahNum: last.ayahNum, page: last.page, key: last.key };
+}
+
+export function getNextAyahInMushaf(mushaf, pageNum, currentKey, direction = 1) {
+  if (!mushaf || !mushaf.pages) return null;
+  const dir = direction < 0 ? -1 : 1;
+  const p = Math.max(1, Math.min(604, Math.round(Number(pageNum) || 1)));
+  const pageAyahs = (mushaf.pages[String(p)] || mushaf.pages[p] || []).map(([s, a]) => ({
+    surahNum: Number(s),
+    ayahNum: Number(a),
+    page: p,
+    key: `${s}:${a}`,
+  }));
+
+  if (!currentKey) {
+    if (pageAyahs.length > 0) return dir > 0 ? pageAyahs[0] : pageAyahs[pageAyahs.length - 1];
+    return null;
+  }
+
+  let idx = pageAyahs.findIndex((x) => x.key === currentKey);
+  if (idx >= 0) {
+    const nextIdx = idx + dir;
+    if (nextIdx >= 0 && nextIdx < pageAyahs.length) {
+      return pageAyahs[nextIdx];
+    }
+    const nextPage = p + dir;
+    if (nextPage < 1 || nextPage > 604) return null;
+    const adj = (mushaf.pages[String(nextPage)] || mushaf.pages[nextPage] || []).map(([s, a]) => ({
+      surahNum: Number(s),
+      ayahNum: Number(a),
+      page: nextPage,
+      key: `${s}:${a}`,
+    }));
+    if (adj.length === 0) return null;
+    return dir > 0 ? adj[0] : adj[adj.length - 1];
+  }
+
+  // Scan all pages if currentKey wasn't on pageNum
+  for (let scanP = 1; scanP <= 604; scanP++) {
+    const ayahs = mushaf.pages[String(scanP)] || mushaf.pages[scanP] || [];
+    const foundIdx = ayahs.findIndex(([s, a]) => `${s}:${a}` === currentKey);
+    if (foundIdx >= 0) {
+      return getNextAyahInMushaf(mushaf, scanP, currentKey, dir);
+    }
+  }
+  return pageAyahs[0] || null;
 }
 

@@ -964,7 +964,7 @@ export function importAttendanceFromRows(state, rows) {
  * Imports a full multi-sheet workbook (Teachers -> Circles -> Students -> Sessions -> Attendance)
  * OR a complete JSON backup into `state`.
  */
-export function importWorkbookToState(state, parsed) {
+export function importWorkbookToState(state, parsed, { replaceAll = false } = {}) {
   const stats = {
     teachersAdded: 0,
     teachersUpdated: 0,
@@ -980,6 +980,53 @@ export function importWorkbookToState(state, parsed) {
   if (parsed?.kind === 'json' && parsed.data) {
     const d = parsed.data;
     if (d.supervisor && d.supervisor.username) state.supervisor = { ...state.supervisor, ...d.supervisor };
+
+    if (replaceAll) {
+      if (Array.isArray(d.supervisors)) state.supervisors = d.supervisors.map((s) => ({ ...s, regions: [...(s.regions || [])] }));
+      if (Array.isArray(d.teachers)) {
+        state.teachers = d.teachers.map((t) => ({ ...t }));
+        stats.teachersUpdated = state.teachers.length;
+      }
+      if (Array.isArray(d.circles)) {
+        state.circles = d.circles.map((c) => ({ ...c, teacherIds: [...(c.teacherIds || [])], subgroupTeachers: c.subgroupTeachers ? { ...c.subgroupTeachers } : undefined }));
+        stats.circlesUpdated = state.circles.length;
+      }
+      if (Array.isArray(d.students)) {
+        state.students = d.students.map((s) => ({ ...s, completedJuz: [...(s.completedJuz || [])], mushafMistakes: s.mushafMistakes ? JSON.parse(JSON.stringify(s.mushafMistakes)) : {} }));
+        stats.studentsUpdated = state.students.length;
+      }
+      if (Array.isArray(d.sessions)) {
+        state.sessions = d.sessions.map((sess) => ({ ...sess, mistakes: { ...(sess.mistakes || {}) }, markedAyahs: { ...(sess.markedAyahs || {}) }, ayahErrors: Array.isArray(sess.ayahErrors) ? sess.ayahErrors.map((e) => ({ ...e })) : [] }));
+        stats.sessionsAdded = state.sessions.length;
+      }
+      if (Array.isArray(d.exams)) state.exams = d.exams.map((e) => ({ ...e }));
+      if (Array.isArray(d.requests)) state.requests = d.requests.map((r) => ({ ...r }));
+      if (Array.isArray(d.reportLogs)) state.reportLogs = d.reportLogs.map((l) => ({ ...l }));
+      if (Array.isArray(d.attendance)) {
+        state.attendance = d.attendance.map((a) => ({ ...a }));
+        stats.attendanceAdded = state.attendance.length;
+      }
+      if (Array.isArray(d.archivedStudents)) {
+        state.archivedStudents = d.archivedStudents.map((a) => JSON.parse(JSON.stringify(a)));
+        stats.archiveAdded = state.archivedStudents.length;
+      }
+      if (d.backupSettings && typeof d.backupSettings === 'object') {
+        state.backupSettings = { ...(state.backupSettings || {}), ...d.backupSettings };
+      }
+      if (Array.isArray(d.backupLogs)) state.backupLogs = d.backupLogs.map((b) => ({ ...b }));
+      if (d.updatedAt) state.updatedAt = d.updatedAt;
+      if (d.revision) state.revision = Number(d.revision) || state.revision;
+      return stats;
+    }
+
+    if (Array.isArray(d.supervisors)) {
+      state.supervisors = state.supervisors || [];
+      for (const sup of d.supervisors) {
+        const ex = state.supervisors.find((x) => x.id === sup.id || (sup.username && x.username?.toLowerCase() === sup.username.toLowerCase()));
+        if (ex) Object.assign(ex, sup);
+        else state.supervisors.push({ ...sup });
+      }
+    }
     if (Array.isArray(d.teachers)) {
       for (const tr of d.teachers) {
         const ex = state.teachers.find((x) => x.id === tr.id || (tr.username && x.username === tr.username));
@@ -1009,6 +1056,18 @@ export function importWorkbookToState(state, parsed) {
         }
       }
     }
+    if (Array.isArray(d.exams)) {
+      state.exams = state.exams || [];
+      for (const ex of d.exams) {
+        if (!state.exams.some((x) => x.id === ex.id)) state.exams.push({ ...ex });
+      }
+    }
+    if (Array.isArray(d.requests)) {
+      state.requests = state.requests || [];
+      for (const req of d.requests) {
+        if (!state.requests.some((x) => x.id === req.id)) state.requests.push({ ...req });
+      }
+    }
     if (Array.isArray(d.attendance)) {
       for (const att of d.attendance) {
         if (!state.attendance.some((x) => x.studentId === att.studentId && x.date === att.date)) {
@@ -1025,6 +1084,9 @@ export function importWorkbookToState(state, parsed) {
           stats.archiveAdded++;
         }
       }
+    }
+    if (d.backupSettings && typeof d.backupSettings === 'object') {
+      state.backupSettings = { ...(state.backupSettings || {}), ...d.backupSettings };
     }
     return stats;
   }
@@ -1156,8 +1218,8 @@ export function buildFullSheets(state, summary, getCircle, getTeacherName, getSu
 
   const studentsRows = [
     isAr
-      ? ['المعرف', 'الاسم بالعربية', 'الاسم بالإنجليزية', 'الحلقة', 'المرحلة', 'اسم المستخدم', 'كلمة المرور', 'الجزء الحالي', 'صفحات الجزء', 'الأجزاء المكتملة', 'درجة الإتقان %', 'كثافة الأخطاء', 'الوتيرة الأسبوعية', 'توقع ختم الجزء', 'الحضور %', 'النقاط']
-      : ['ID', 'Student (AR)', 'Student (EN)', 'Circle', 'Stage', 'Username', 'Password', 'Current Juz', 'Base Pages', 'Completed Juz', 'Mastery %', 'Error Density', 'Weekly Pace', 'Est. Completion', 'Attendance %', 'Points'],
+      ? ['المعرف', 'الاسم بالعربية', 'الاسم بالإنجليزية', 'الحلقة', 'المرحلة', 'اسم المستخدم', 'كلمة المرور', 'الجزء الحالي', 'صفحات الجزء', 'الأجزاء المكتملة', 'آخر صفحة مسمّعة', 'درجة الإتقان %', 'كثافة الأخطاء', 'الوتيرة الأسبوعية', 'توقع ختم الجزء', 'الحضور %', 'النقاط']
+      : ['ID', 'Student (AR)', 'Student (EN)', 'Circle', 'Stage', 'Username', 'Password', 'Current Juz', 'Base Pages', 'Completed Juz', 'Last Page', 'Mastery %', 'Error Density', 'Weekly Pace', 'Est. Completion', 'Attendance %', 'Points'],
   ];
   for (const { student, analytics } of summary.perStudent) {
     const c = getCircle(student.circleId);
@@ -1172,6 +1234,7 @@ export function buildFullSheets(state, summary, getCircle, getTeacherName, getSu
       analytics.activeJuz.num,
       student.currentJuzBasePages || 0,
       (student.completedJuz || []).join(', '),
+      student.lastRecitationPage || '',
       analytics.overallMasteryScore,
       analytics.overallErrorDensity,
       analytics.weeklyPace,
@@ -1188,11 +1251,12 @@ export function buildFullSheets(state, summary, getCircle, getTeacherName, getSu
 
   const sessionsRows = [
     isAr
-      ? ['التاريخ', 'الطالب', 'نوع التسميع', 'رقم السورة', 'السورة', 'من صفحة', 'إلى صفحة', 'الصفحات', 'الجزء', 'فتح (0.85)', 'ربط (0.50)', 'تجويد (0.25)', 'تصحيح ذاتي (0.05)', 'ملاحظات']
-      : ['Date', 'Student', 'Type', 'Surah #', 'Surah', 'Start Page', 'End Page', 'Pages', 'Juz', 'Memory Gap', 'Linkage', 'Tajweed', 'Self-Correction', 'Notes'],
+      ? ['التاريخ', 'الطالب', 'نوع التسميع', 'رقم السورة', 'السورة', 'من صفحة', 'إلى صفحة', 'الصفحات', 'الجزء', 'فتح (0.85)', 'ربط (0.50)', 'تجويد (0.25)', 'تصحيح ذاتي (0.05)', 'مواضع الآيات', 'ملاحظات']
+      : ['Date', 'Student', 'Type', 'Surah #', 'Surah', 'Start Page', 'End Page', 'Pages', 'Juz', 'Memory Gap', 'Linkage', 'Tajweed', 'Self-Correction', 'Marked Ayahs', 'Notes'],
   ];
   for (const s of state.sessions || []) {
     const st = (state.students || []).find((x) => x.id === s.studentId);
+    const markedSummary = Object.entries(s.markedAyahs || {}).map(([k, v]) => `${k}:${v}`).join(', ');
     sessionsRows.push([
       s.date,
       st ? (isAr ? st.nameAr : st.nameEn) : s.studentId,
@@ -1207,6 +1271,7 @@ export function buildFullSheets(state, summary, getCircle, getTeacherName, getSu
       s.mistakes?.linkage || 0,
       s.mistakes?.tajweed || 0,
       s.mistakes?.selfCorrection || 0,
+      markedSummary,
       s.notes || '',
     ]);
   }

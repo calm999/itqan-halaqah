@@ -1,8 +1,11 @@
-// Offline-first storage layer: IndexedDB primary with localStorage fallback + sync outbox + 3-level auth + RBAC + CRUD + exams + requests + archive
+// Offline-first storage layer: IndexedDB v2 primary with localStorage fallback + rolling 14-day snapshots + FileHandle store + sync outbox + 3-level auth + RBAC + CRUD + student Mushaf tracking
 
 const STORAGE_KEY = 'itqan_halaqah_state_v1';
 const DB_NAME = 'itqan_halaqah_db';
+const DB_VERSION = 2;
 const STORE_NAME = 'app_state';
+const BACKUP_STORE_NAME = 'daily_backups';
+const FILE_HANDLE_STORE_NAME = 'file_handles';
 
 function daysAgoIso(days) {
   const d = new Date();
@@ -167,6 +170,9 @@ export function createSeedState() {
       completedJuz: [30, 29, 28, 27, 26],
       currentJuz: 25,
       currentJuzBasePages: 8,
+      lastRecitationPage: 489,
+      lastRecitationSurah: 42,
+      mushafMistakes: {},
     },
     {
       id: 'st2',
@@ -183,6 +189,9 @@ export function createSeedState() {
       completedJuz: [30, 29, 28, 1, 2, 3],
       currentJuz: 4,
       currentJuzBasePages: 6,
+      lastRecitationPage: 73,
+      lastRecitationSurah: 3,
+      mushafMistakes: {},
     },
     {
       id: 'st3',
@@ -199,6 +208,9 @@ export function createSeedState() {
       completedJuz: [30],
       currentJuz: 29,
       currentJuzBasePages: 5,
+      lastRecitationPage: 567,
+      lastRecitationSurah: 69,
+      mushafMistakes: {},
     },
     {
       id: 'st4',
@@ -215,6 +227,9 @@ export function createSeedState() {
       completedJuz: [30, 29],
       currentJuz: 28,
       currentJuzBasePages: 9,
+      lastRecitationPage: 552,
+      lastRecitationSurah: 61,
+      mushafMistakes: {},
     },
     {
       id: 'st5',
@@ -231,6 +246,9 @@ export function createSeedState() {
       completedJuz: [],
       currentJuz: 30,
       currentJuzBasePages: 11,
+      lastRecitationPage: 592,
+      lastRecitationSurah: 87,
+      mushafMistakes: {},
     },
   ];
 
@@ -320,8 +338,12 @@ export function createSeedState() {
     });
   }
 
+  const nowIso = new Date().toISOString();
+
   return {
-    version: 5,
+    version: 6,
+    updatedAt: nowIso,
+    revision: 1,
     supervisor: { ...DEFAULT_SUPERVISOR },
     supervisors,
     teachers,
@@ -334,7 +356,22 @@ export function createSeedState() {
     attendance,
     archivedStudents: [],
     syncQueue: [],
-    lastSyncedAt: new Date().toISOString(),
+    backupSettings: {
+      autoEodEnabled: true,
+      eodTime: '21:00',
+      recipientEmail: 'ali954@itqan.org',
+      deliveryMethod: 'mailto',
+      webhookUrl: '',
+      emailJsServiceId: '',
+      emailJsTemplateId: '',
+      emailJsPublicKey: '',
+      lastBackupDate: '',
+      lastBackupSentAt: '',
+      lastBackupStatus: '',
+      lastGithubCommitAt: '',
+    },
+    backupLogs: [],
+    lastSyncedAt: nowIso,
   };
 }
 
@@ -346,8 +383,34 @@ function slugifyUser(name, fallback) {
   return clean || fallback;
 }
 
+function normalizeStudentMistakesMap(rawMap) {
+  if (!rawMap || typeof rawMap !== 'object') return {};
+  const out = {};
+  Object.entries(rawMap).forEach(([pageKey, pageEntries]) => {
+    if (!pageEntries || typeof pageEntries !== 'object') return;
+    const cleanPageEntries = {};
+    Object.entries(pageEntries).forEach(([ayahKey, entry]) => {
+      if (!entry || typeof entry !== 'object') return;
+      const [sStr, aStr] = String(ayahKey).split(':');
+      cleanPageEntries[ayahKey] = {
+        surahNum: Number(entry.surahNum) || Number(sStr) || 1,
+        ayahNum: Number(entry.ayahNum) || Number(aStr) || 1,
+        page: Number(entry.page) || Number(pageKey) || 1,
+        type: entry.type || 'memoryGap',
+        count: Math.max(1, Number(entry.count) || 1),
+        lastDate: String(entry.lastDate || ''),
+        sessionId: String(entry.sessionId || ''),
+      };
+    });
+    if (Object.keys(cleanPageEntries).length > 0) {
+      out[String(pageKey)] = cleanPageEntries;
+    }
+  });
+  return out;
+}
+
 /**
- * Migrates older persisted v1..v4 state cleanly into v5 (3 Level-1 supervisors, regions, subgroup teachers, exams, requests, contacts).
+ * Migrates older persisted v1..v5 state cleanly into v6 (student Mushaf page/mistakes, session ayahErrors, backupSettings).
  */
 export function normalizeState(state) {
   if (!state) return createSeedState();
@@ -426,25 +489,64 @@ export function normalizeState(state) {
     };
   });
 
-  state.students = (state.students || []).map((s, idx) => ({
-    ...s,
-    stage: s.stage || 'primary',
-    username: s.username || slugifyUser(s.nameEn, `student${idx + 1}`),
-    password: s.password || '123',
-    email: s.email || '',
-    whatsapp: s.whatsapp || '',
-    parentEmail: s.parentEmail || '',
-    parentWhatsapp: s.parentWhatsapp || '',
+  state.sessions = (state.sessions || []).map((sess) => ({
+    ...sess,
+    markedAyahs: sess.markedAyahs && typeof sess.markedAyahs === 'object' ? { ...sess.markedAyahs } : {},
+    ayahErrors: Array.isArray(sess.ayahErrors) ? sess.ayahErrors.map((e) => ({ ...e })) : [],
   }));
 
-  state.sessions = state.sessions || [];
+  const latestSessionByStudent = new Map();
+  state.sessions.forEach((sess) => {
+    const prev = latestSessionByStudent.get(sess.studentId);
+    if (!prev || String(sess.date || '') >= String(prev.date || '')) {
+      latestSessionByStudent.set(sess.studentId, sess);
+    }
+  });
+
+  state.students = (state.students || []).map((s, idx) => {
+    const latest = latestSessionByStudent.get(s.id);
+    const derivedPage = Number(s.lastRecitationPage) || Number(latest?.endPage || latest?.startPage) || 0;
+    const derivedSurah = Number(s.lastRecitationSurah) || Number(latest?.surahNum) || 0;
+    return {
+      ...s,
+      stage: s.stage || 'primary',
+      username: s.username || slugifyUser(s.nameEn, `student${idx + 1}`),
+      password: s.password || '123',
+      email: s.email || '',
+      whatsapp: s.whatsapp || '',
+      parentEmail: s.parentEmail || '',
+      parentWhatsapp: s.parentWhatsapp || '',
+      lastRecitationPage: derivedPage,
+      lastRecitationSurah: derivedSurah,
+      mushafMistakes: normalizeStudentMistakesMap(s.mushafMistakes),
+    };
+  });
+
   state.exams = state.exams || [];
   state.requests = state.requests || [];
   state.reportLogs = state.reportLogs || [];
   state.attendance = state.attendance || [];
   state.archivedStudents = state.archivedStudents || [];
   state.syncQueue = state.syncQueue || [];
-  state.version = 5;
+  state.backupSettings = {
+    autoEodEnabled: true,
+    eodTime: '21:00',
+    recipientEmail: state.supervisor?.email || 'ali954@itqan.org',
+    deliveryMethod: 'mailto',
+    webhookUrl: '',
+    emailJsServiceId: '',
+    emailJsTemplateId: '',
+    emailJsPublicKey: '',
+    lastBackupDate: '',
+    lastBackupSentAt: '',
+    lastBackupStatus: '',
+    lastGithubCommitAt: '',
+    ...(state.backupSettings && typeof state.backupSettings === 'object' ? state.backupSettings : {}),
+  };
+  state.backupLogs = Array.isArray(state.backupLogs) ? state.backupLogs : [];
+  state.updatedAt = state.updatedAt || state.lastSyncedAt || new Date().toISOString();
+  state.revision = Number(state.revision) || 1;
+  state.version = 6;
   return state;
 }
 
@@ -941,6 +1043,9 @@ export function addStudent(
     completedJuz: [],
     currentJuz: Number(currentJuz) || 30,
     currentJuzBasePages: 0,
+    lastRecitationPage: 0,
+    lastRecitationSurah: 0,
+    mushafMistakes: {},
   };
   state.students.push(student);
   return student;
@@ -983,8 +1088,17 @@ export function deleteStudent(state, id, { reason = '', summary = null } = {}) {
     reason: String(reason || '').trim(),
     circleNameAr: circle?.nameAr || '',
     circleNameEn: circle?.nameEn || '',
-    student: { ...st, completedJuz: [...(st.completedJuz || [])] },
-    sessions: studentSessions.map((s) => ({ ...s, mistakes: { ...(s.mistakes || {}) } })),
+    student: {
+      ...st,
+      completedJuz: [...(st.completedJuz || [])],
+      mushafMistakes: normalizeStudentMistakesMap(st.mushafMistakes),
+    },
+    sessions: studentSessions.map((s) => ({
+      ...s,
+      mistakes: { ...(s.mistakes || {}) },
+      markedAyahs: s.markedAyahs && typeof s.markedAyahs === 'object' ? { ...s.markedAyahs } : {},
+      ayahErrors: Array.isArray(s.ayahErrors) ? s.ayahErrors.map((e) => ({ ...e })) : [],
+    })),
     exams: studentExams.map((e) => ({ ...e })),
     attendance: studentAttendance.map((a) => ({ ...a })),
     summary: summary || {
@@ -1015,6 +1129,9 @@ export function restoreArchivedStudent(state, archiveId) {
     circleId: circleExists ? record.student.circleId : state.circles[0]?.id || '',
     stage: record.student.stage || 'primary',
     completedJuz: [...(record.student.completedJuz || [])],
+    lastRecitationPage: Number(record.student.lastRecitationPage) || 0,
+    lastRecitationSurah: Number(record.student.lastRecitationSurah) || 0,
+    mushafMistakes: normalizeStudentMistakesMap(record.student.mushafMistakes),
   };
 
   state.students.push(restoredStudent);
@@ -1126,6 +1243,108 @@ export function resolveSupervisorRequest(state, requestId, decision, responseNot
   return { ok: true, request: req };
 }
 
+// -------- Student Mushaf Page & Mistake Persistence --------
+
+/**
+ * Records a student's latest recited page/surah and persists per-ayah marked mistakes on their profile.
+ * Returns a normalized array of ayah error records to also attach to the session history entry.
+ */
+export function recordStudentMushafMistakes(
+  state,
+  studentId,
+  { surahNum = 0, page = 0, startPage = 0, endPage = 0, date = '', sessionId = '', markedAyahs = {}, ayahPages = {} } = {}
+) {
+  const st = (state.students || []).find((x) => x.id === studentId);
+  const resolvedPage = Number(endPage || page || startPage) || st?.lastRecitationPage || 0;
+  const resolvedSurah = Number(surahNum) || st?.lastRecitationSurah || 0;
+  const ayahErrors = [];
+  const entries = markedAyahs && typeof markedAyahs === 'object' ? Object.entries(markedAyahs) : [];
+
+  if (st) {
+    if (resolvedPage > 0) st.lastRecitationPage = resolvedPage;
+    if (resolvedSurah > 0) st.lastRecitationSurah = resolvedSurah;
+    st.mushafMistakes = normalizeStudentMistakesMap(st.mushafMistakes);
+  }
+
+  entries.forEach(([key, type]) => {
+    if (!type) return;
+    const [sStr, aStr] = String(key).split(':');
+    const sNum = Number(sStr) || resolvedSurah || 1;
+    const aNum = Number(aStr) || 1;
+    const pNum = Number(ayahPages?.[key] || endPage || page || startPage || resolvedPage) || 1;
+    ayahErrors.push({ key, surahNum: sNum, ayahNum: aNum, page: pNum, type });
+
+    if (st) {
+      const pKey = String(pNum);
+      if (!st.mushafMistakes[pKey]) st.mushafMistakes[pKey] = {};
+      const prev = st.mushafMistakes[pKey][key];
+      st.mushafMistakes[pKey][key] = {
+        surahNum: sNum,
+        ayahNum: aNum,
+        page: pNum,
+        type,
+        count: (Number(prev?.count) || 0) + 1,
+        lastDate: String(date || new Date().toISOString().slice(0, 10)),
+        sessionId: String(sessionId || prev?.sessionId || ''),
+      };
+    }
+  });
+
+  return ayahErrors;
+}
+
+/**
+ * Clears a resolved/mastered Ayah mistake from the student's permanent Mushaf profile.
+ */
+export function clearStudentMushafMistake(state, studentId, pageNum, ayahKey) {
+  const st = (state.students || []).find((x) => x.id === studentId);
+  if (!st || !st.mushafMistakes || !ayahKey) return false;
+  let removed = false;
+  if (pageNum !== null && pageNum !== undefined && pageNum !== '') {
+    const pKey = String(pageNum);
+    if (st.mushafMistakes[pKey] && st.mushafMistakes[pKey][ayahKey]) {
+      delete st.mushafMistakes[pKey][ayahKey];
+      if (Object.keys(st.mushafMistakes[pKey]).length === 0) {
+        delete st.mushafMistakes[pKey];
+      }
+      removed = true;
+    }
+  } else {
+    Object.keys(st.mushafMistakes).forEach((pKey) => {
+      if (st.mushafMistakes[pKey]?.[ayahKey]) {
+        delete st.mushafMistakes[pKey][ayahKey];
+        if (Object.keys(st.mushafMistakes[pKey]).length === 0) {
+          delete st.mushafMistakes[pKey];
+        }
+        removed = true;
+      }
+    });
+  }
+  return removed;
+}
+
+/**
+ * Returns a student's saved Mushaf mistakes grouped by page number (ascending).
+ */
+export function getStudentMistakePages(student) {
+  const map = normalizeStudentMistakesMap(student?.mushafMistakes);
+  return Object.entries(map)
+    .map(([pKey, entries]) => {
+      const mistakes = Object.entries(entries)
+        .map(([key, val]) => ({ key, ...val }))
+        .sort((a, b) => a.surahNum - b.surahNum || a.ayahNum - b.ayahNum);
+      return {
+        page: Number(pKey) || 1,
+        count: mistakes.length,
+        mistakes,
+      };
+    })
+    .filter((g) => g.count > 0)
+    .sort((a, b) => a.page - b.page);
+}
+
+// -------- Persistent Storage (IndexedDB v2 + Rolling 14-Day Snapshots + File Handle Store) --------
+
 function openIDB() {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -1133,17 +1352,46 @@ function openIDB() {
       return;
     }
     try {
-      const req = indexedDB.open(DB_NAME, 1);
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+        if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) db.createObjectStore(BACKUP_STORE_NAME);
+        if (!db.objectStoreNames.contains(FILE_HANDLE_STORE_NAME)) db.createObjectStore(FILE_HANDLE_STORE_NAME);
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          try { db.close(); } catch {}
+        };
+        resolve(db);
+      };
       req.onerror = () => reject(req.error);
     } catch (e) {
       reject(e);
     }
   });
+}
+
+export async function requestPersistentStorage() {
+  const result = { supported: false, persisted: false, usage: 0, quota: 0 };
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage) {
+      result.supported = true;
+      if (typeof navigator.storage.persisted === 'function') {
+        result.persisted = await navigator.storage.persisted();
+      }
+      if (!result.persisted && typeof navigator.storage.persist === 'function') {
+        result.persisted = await navigator.storage.persist();
+      }
+      if (typeof navigator.storage.estimate === 'function') {
+        const est = await navigator.storage.estimate();
+        result.usage = Number(est?.usage) || 0;
+        result.quota = Number(est?.quota) || 0;
+      }
+    }
+  } catch {}
+  return result;
 }
 
 export async function loadState() {
@@ -1172,16 +1420,153 @@ export async function loadState() {
 }
 
 export async function saveState(state) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+  if (!state) return;
+  const nowIso = new Date().toISOString();
+  const todayKey = nowIso.slice(0, 10);
+  state.updatedAt = nowIso;
+  state.revision = (Number(state.revision) || 0) + 1;
+  state.version = 6;
+
+  let jsonStr = '';
+  try {
+    jsonStr = JSON.stringify(state);
+    localStorage.setItem(STORAGE_KEY, jsonStr);
+  } catch {}
+
   try {
     const db = await openIDB();
+    const storeNames = db.objectStoreNames.contains(BACKUP_STORE_NAME)
+      ? [STORE_NAME, BACKUP_STORE_NAME]
+      : [STORE_NAME];
+
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction(storeNames, 'readwrite');
       tx.objectStore(STORE_NAME).put(state, 'state');
+
+      if (storeNames.includes(BACKUP_STORE_NAME)) {
+        const backupStore = tx.objectStore(BACKUP_STORE_NAME);
+        const snapshot = jsonStr ? JSON.parse(jsonStr) : { ...state };
+        backupStore.put(
+          {
+            date: todayKey,
+            savedAt: nowIso,
+            revision: state.revision,
+            studentsCount: (state.students || []).length,
+            sessionsCount: (state.sessions || []).length,
+            sizeBytes: jsonStr ? jsonStr.length : 0,
+            state: snapshot,
+          },
+          todayKey
+        );
+
+        const keysReq = backupStore.getAllKeys();
+        keysReq.onsuccess = () => {
+          const keys = (keysReq.result || []).slice().sort().reverse();
+          keys.slice(14).forEach((oldKey) => {
+            try { backupStore.delete(oldKey); } catch {}
+          });
+        };
+      }
+
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   } catch {}
+}
+
+export async function listDailySnapshots() {
+  try {
+    const db = await openIDB();
+    if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) return [];
+    const rows = await new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+      const req = tx.objectStore(BACKUP_STORE_NAME).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+    return (rows || [])
+      .map((r) => ({
+        date: r.date,
+        savedAt: r.savedAt,
+        revision: Number(r.revision) || 1,
+        studentsCount: Number(r.studentsCount ?? r.state?.students?.length) || 0,
+        sessionsCount: Number(r.sessionsCount ?? r.state?.sessions?.length) || 0,
+        sizeBytes: Number(r.sizeBytes) || 0,
+      }))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  } catch {
+    return [];
+  }
+}
+
+export async function loadDailySnapshot(dateKey) {
+  try {
+    const db = await openIDB();
+    if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) return null;
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+      const req = tx.objectStore(BACKUP_STORE_NAME).get(dateKey);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    if (record?.state) {
+      return { ...record, state: normalizeState(record.state) };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveDbFileHandle(handle, fileName = '') {
+  try {
+    const db = await openIDB();
+    if (!db.objectStoreNames.contains(FILE_HANDLE_STORE_NAME)) return false;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(FILE_HANDLE_STORE_NAME, 'readwrite');
+      tx.objectStore(FILE_HANDLE_STORE_NAME).put(
+        { handle, fileName: fileName || handle?.name || 'itqan-database.json', savedAt: new Date().toISOString() },
+        'primary_db_file'
+      );
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadDbFileHandle() {
+  try {
+    const db = await openIDB();
+    if (!db.objectStoreNames.contains(FILE_HANDLE_STORE_NAME)) return null;
+    const rec = await new Promise((resolve, reject) => {
+      const tx = db.transaction(FILE_HANDLE_STORE_NAME, 'readonly');
+      const req = tx.objectStore(FILE_HANDLE_STORE_NAME).get('primary_db_file');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    return rec || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearDbFileHandle() {
+  try {
+    const db = await openIDB();
+    if (!db.objectStoreNames.contains(FILE_HANDLE_STORE_NAME)) return false;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(FILE_HANDLE_STORE_NAME, 'readwrite');
+      tx.objectStore(FILE_HANDLE_STORE_NAME).delete('primary_db_file');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function enqueueOfflineAction(state, actionType, payload) {

@@ -90,7 +90,9 @@ function stripLocalOnlyFields(state) {
   const { syncQueue, ...shared } = state || {};
   return {
     ...shared,
-    version: state?.version || 4,
+    version: state?.version || 6,
+    updatedAt: state?.updatedAt || new Date().toISOString(),
+    revision: Number(state?.revision) || 1,
     syncQueue: [],
   };
 }

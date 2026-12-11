@@ -42,6 +42,10 @@ import {
   resolveSupervisorRequest,
   buildWhatsAppUrl,
   buildMailtoUrl,
+  normalizeState,
+  recordStudentMushafMistakes,
+  clearStudentMushafMistake,
+  getStudentMistakePages,
 } from '../js/storage.js';
 import {
   STAGES,
@@ -57,7 +61,17 @@ import {
   searchQuranAyahs,
   matchAudioFileToSurah,
   mapAudioFilesToSurahs,
+  getAyahAudioSource,
+  getSurahAyahList,
+  estimateAyahAtProgress,
+  getNextAyahInMushaf,
 } from '../js/mushaf.js';
+import {
+  isEndOfDayBackupDue,
+  buildDailyBackupEmailSummary,
+  recordBackupLog,
+  getLocalTodayDateStr,
+} from '../js/backup.js';
 import fs from 'node:fs';
 
 test('Madinah Mushaf dataset covers 30 Juz, 114 Surahs, and 604 pages accurately', () => {
@@ -518,6 +532,132 @@ test('Email & WhatsApp phone registration and report URL builders work accuratel
   const mailUrl = buildMailtoUrl(st.parentEmail, 'تقرير متابعة', 'مرحباً بكم');
   assert.ok(mailUrl.startsWith('mailto:father%40itqan.org?subject='));
 });
+
+test('Student Mushaf recitation page & mistakes persist cleanly across sessions, normalization, and archive/restore', () => {
+  const state = createSeedState();
+  const st = state.students.find((s) => s.id === 'st1');
+  assert.equal(st.lastRecitationPage, 489);
+
+  // Record 2 marked Ayah mistakes on pages 488 and 489
+  const ayahErrors = recordStudentMushafMistakes(state, 'st1', {
+    surahNum: 42,
+    startPage: 488,
+    endPage: 489,
+    date: '2026-12-11',
+    sessionId: 'sess_mushaf_1',
+    markedAyahs: {
+      '42:15': 'memoryGap',
+      '42:23': 'tajweed',
+    },
+    ayahPages: {
+      '42:15': 488,
+      '42:23': 489,
+    },
+  });
+
+  assert.equal(st.lastRecitationPage, 489);
+  assert.equal(st.lastRecitationSurah, 42);
+  assert.equal(ayahErrors.length, 2);
+
+  const grouped = getStudentMistakePages(st);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].page, 488);
+  assert.equal(grouped[0].mistakes[0].type, 'memoryGap');
+  assert.equal(grouped[1].page, 489);
+  assert.equal(grouped[1].mistakes[0].type, 'tajweed');
+
+  // Verify v6 normalization & round-trip archive/restore preserve Mushaf mistakes
+  const normalized = normalizeState(JSON.parse(JSON.stringify(state)));
+  assert.equal(normalized.version, 6);
+  assert.equal(getStudentMistakePages(normalized.students.find((s) => s.id === 'st1')).length, 2);
+
+  const arch = deleteStudent(normalized, 'st1', { reason: 'Temporary leave' });
+  assert.ok(arch);
+  assert.equal(arch.student.lastRecitationPage, 489);
+  assert.equal(Object.keys(arch.student.mushafMistakes).length, 2);
+
+  const restored = restoreArchivedStudent(normalized, arch.archiveId);
+  assert.ok(restored);
+  assert.equal(restored.lastRecitationPage, 489);
+  assert.equal(getStudentMistakePages(restored).length, 2);
+
+  // Clear one mastered mistake and verify it removes the page bucket cleanly
+  const cleared = clearStudentMushafMistake(normalized, 'st1', 488, '42:15');
+  assert.equal(cleared, true);
+  assert.equal(getStudentMistakePages(restored).length, 1);
+  assert.equal(getStudentMistakePages(restored)[0].page, 489);
+});
+
+test('Synchronized Ayah audio helpers resolve EveryAyah URLs, proportional timestamps, and cross-page stepping on full Quran dataset', () => {
+  const mushaf = JSON.parse(fs.readFileSync(new URL('../data/quran-pages.json', import.meta.url), 'utf8'));
+
+  const a1 = getAyahAudioSource(1, 1, 'hudhaifi_64');
+  assert.ok(a1 && a1.url.endsWith('/Hudhaify_64kbps/001001.mp3'));
+  assert.equal(a1.key, '1:1');
+
+  const a2 = getAyahAudioSource(114, 6, 'hudhaifi_local', true);
+  assert.ok(a2 && a2.url.endsWith('/Hudhaify_64kbps/114006.mp3'));
+
+  const surah1 = getSurahAyahList(mushaf, 1);
+  assert.equal(surah1.length, 7);
+  assert.equal(surah1[0].page, 1);
+
+  const estStart = estimateAyahAtProgress(mushaf, 1, 0.02);
+  assert.equal(estStart?.key, '1:1');
+  const estEnd = estimateAyahAtProgress(mushaf, 1, 0.96);
+  assert.equal(estEnd?.key, '1:7');
+
+  // Cross-page stepping from end of page 1 (1:7) moves cleanly to start of page 2 (2:1)
+  const stepToPage2 = getNextAyahInMushaf(mushaf, 1, '1:7', 1);
+  assert.equal(stepToPage2?.page, 2);
+  assert.equal(stepToPage2?.key, '2:1');
+
+  // Stepping backwards from 2:1 moves cleanly back to 1:7 on page 1
+  const stepBackToPage1 = getNextAyahInMushaf(mushaf, 2, '2:1', -1);
+  assert.equal(stepBackToPage1?.page, 1);
+  assert.equal(stepBackToPage1?.key, '1:7');
+});
+
+test('Permanent backup scheduler, daily email summary, dispatch log, and replaceAll restore work accurately', () => {
+  const state = createSeedState();
+  const evening = new Date(2026, 11, 11, 21, 15, 0); // 21:15 local
+  const morning = new Date(2026, 11, 11, 9, 0, 0);   // 09:00 local
+
+  state.backupSettings.autoEodEnabled = true;
+  state.backupSettings.eodTime = '21:00';
+  state.backupSettings.recipientEmail = 'admin@itqan.org';
+  state.backupSettings.lastBackupDate = '';
+
+  assert.equal(isEndOfDayBackupDue(state, morning), false);
+  assert.equal(isEndOfDayBackupDue(state, evening), true);
+
+  const summary = buildDailyBackupEmailSummary(state, 'ar');
+  assert.ok(summary.subject.includes(summary.today));
+  assert.ok(summary.filename.endsWith('.json'));
+  const parsedJson = JSON.parse(summary.jsonContent);
+  assert.equal(parsedJson.version, 6);
+  assert.equal(parsedJson.students.length, state.students.length);
+
+  recordBackupLog(state, {
+    date: getLocalTodayDateStr(evening),
+    method: 'webhook',
+    recipientEmail: 'admin@itqan.org',
+    status: 'sent',
+    details: 'ok',
+  });
+  assert.equal(state.backupLogs.length, 1);
+  assert.equal(isEndOfDayBackupDue(state, evening), false);
+
+  // replaceAll restore brings back saved state cleanly
+  const targetState = createSeedState();
+  targetState.students = [];
+  targetState.sessions = [];
+  const stats = importWorkbookToState(targetState, { kind: 'json', data: parsedJson }, { replaceAll: true });
+  assert.equal(stats.studentsUpdated, parsedJson.students.length);
+  assert.equal(targetState.students.length, parsedJson.students.length);
+  assert.equal(targetState.backupSettings.recipientEmail, 'admin@itqan.org');
+});
+
 
 
 

@@ -20,6 +20,7 @@ import {
   buildWhatsAppUrl,
   buildMailtoUrl,
   createSeedState,
+  normalizeState,
   loadState,
   saveState as saveLocalState,
   enqueueOfflineAction,
@@ -53,6 +54,15 @@ import {
   deleteExam,
   createSupervisorRequest,
   resolveSupervisorRequest,
+  recordStudentMushafMistakes,
+  clearStudentMushafMistake,
+  getStudentMistakePages,
+  requestPersistentStorage,
+  listDailySnapshots,
+  loadDailySnapshot,
+  saveDbFileHandle,
+  loadDbFileHandle,
+  clearDbFileHandle,
 } from './storage.js';
 import {
   STAGES,
@@ -75,6 +85,10 @@ import {
   verifyAndParseUploadedQuran,
   mapAudioFilesToSurahs,
   getSurahAudioSource,
+  getAyahAudioSource,
+  getSurahAyahList,
+  estimateAyahAtProgress,
+  getNextAyahInMushaf,
 } from './mushaf.js';
 import {
   SUPABASE_SETUP_SQL,
@@ -85,6 +99,24 @@ import {
   decodeCloudSyncToken,
   createCloudSyncController,
 } from './cloud-sync.js';
+import {
+  GITHUB_BACKUP_WORKFLOW_YAML,
+  getLocalTodayDateStr,
+  isFileSystemAccessSupported,
+  serializeDatabaseJson,
+  writeToLinkedDatabaseFile,
+  linkPermanentDatabaseFile,
+  openPermanentDatabaseFile,
+  loadGithubDbConfig,
+  saveGithubDbConfig,
+  clearGithubDbConfig,
+  pullStateFromGithub,
+  pushStateToGithub,
+  isEndOfDayBackupDue,
+  buildDailyBackupEmailSummary,
+  sendBackupViaWebhookOrEmailJS,
+  recordBackupLog,
+} from './backup.js';
 
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
@@ -127,13 +159,16 @@ const ui = {
   sharedParentSnapshot: null,
   toastMsg: '',
   toastTimer: null,
-  // Mushaf & Audio state
+  // Mushaf & Synchronized Audio state
   mushaf: null,
   mushafPage: 1,
+  studentMushafPage: 0,
   mushafFontSize: 24,
   mushafSearch: '',
   mushafResults: [],
   showLoggerMushaf: false,
+  mushafClickMode: 'listen', // 'listen' | 'mark' in Mushaf tab
+  loggerMushafClickMode: 'mark', // 'mark' | 'listen' in Teacher logger
   activeMistakeBrush: 'memoryGap',
   markedAyahs: {}, // { "surah:ayah": "memoryGap"|"linkage"|"tajweed"|"selfCorrection" }
   shaStatus: null, // { sha256, matched }
@@ -144,6 +179,19 @@ const ui = {
   audioSpeed: 1,
   studentAudioSurah: null,
   autoPlayNextAudio: false,
+  syncedAyahPlayMode: false,
+  activePlayingAyah: null, // { surahNum, ayahNum, page, key }
+  pendingAyahAudioPlay: null, // { surahNum, ayahNum, page, key, url, label, autoplay }
+  autoPageTurn: true,
+  // Permanent DB & Daily Email Backup state
+  storageStatus: { supported: false, persisted: false, usage: 0, quota: 0 },
+  linkedFileHandle: null,
+  linkedFileName: '',
+  linkedFileNeedsPermission: false,
+  backupModalSnapshots: [],
+  eodBannerDismissedDate: '',
+  dbSaveStatus: 'saved',
+  githubPushTimer: null,
   cloudStatus: { status: 'disconnected', lastError: '', lastSyncedAt: '', roomId: '' },
   logger: {
     studentId: '',
@@ -159,12 +207,12 @@ const ui = {
 };
 
 let state = null;
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => getLocalTodayDateStr();
 
 const cloudSync = createCloudSyncController({
   onRemoteState: async (remoteState) => {
     if (!remoteState || !Array.isArray(remoteState.students)) return;
-    state = { ...remoteState, syncQueue: state?.syncQueue || [] };
+    state = normalizeState({ ...remoteState, syncQueue: state?.syncQueue || [] });
     await saveLocalState(state);
     showToast(t(ui.lang, 'cloudRemoteUpdatedToast'));
     render();
@@ -185,11 +233,48 @@ const cloudSync = createCloudSyncController({
   },
 });
 
+function updateDbSavedPill(status = 'saved') {
+  ui.dbSaveStatus = status;
+  const pill = document.getElementById('db-saved-pill');
+  if (pill) {
+    pill.textContent =
+      status === 'saving'
+        ? t(ui.lang, 'dbSyncingBadge')
+        : `${t(ui.lang, 'dbSavedBadge')}${ui.linkedFileName ? ' · 📄' : ''}`;
+  }
+}
+
+function scheduleGithubDbPush(nextState) {
+  if (ui.githubPushTimer) clearTimeout(ui.githubPushTimer);
+  ui.githubPushTimer = setTimeout(async () => {
+    ui.githubPushTimer = null;
+    if (isOffline()) return;
+    const gh = loadGithubDbConfig();
+    if (!gh.autoPush || !gh.token || !gh.owner || !gh.repo) return;
+    const res = await pushStateToGithub(gh, nextState);
+    if (res.ok && state?.backupSettings) {
+      state.backupSettings.lastGithubCommitAt = res.updatedAt;
+    }
+  }, 1500);
+}
+
 async function saveState(nextState) {
+  updateDbSavedPill('saving');
   await saveLocalState(nextState);
+  if (ui.linkedFileHandle) {
+    const res = await writeToLinkedDatabaseFile(ui.linkedFileHandle, nextState, { requestPermission: false });
+    ui.linkedFileNeedsPermission = !res.ok && res.reason === 'permission_required';
+  }
   if (!isOffline() && cloudSync.isConnected()) {
     cloudSync.schedulePush(nextState);
   }
+  if (!isOffline()) {
+    const gh = loadGithubDbConfig();
+    if (gh.autoPush && gh.token) {
+      scheduleGithubDbPush(nextState);
+    }
+  }
+  updateDbSavedPill('saved');
 }
 
 function isOffline() {
@@ -267,9 +352,22 @@ function getSurahForPage(pageNum) {
 function selectStudentForLogger(studentId, autoSyncSurah = true) {
   const st = state.students.find((s) => s.id === studentId);
   if (!st) return;
+  const changedStudent = ui.logger.studentId !== st.id;
   ui.logger.studentId = st.id;
   ui.logger.markJuzComplete = false;
+  if (changedStudent) {
+    ui.markedAyahs = {};
+    ui.logger.mistakes = { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 };
+  }
   if (autoSyncSurah) {
+    if (Number(st.lastRecitationPage) > 0) {
+      const p = Math.max(1, Math.min(604, Number(st.lastRecitationPage)));
+      ui.logger.surahNum = Number(st.lastRecitationSurah) || getSurahForPage(p);
+      ui.logger.startPage = p;
+      ui.logger.endPage = p;
+      ui.logger.pagesRecited = 1;
+      return;
+    }
     const latest = state.sessions
       .filter((s) => s.studentId === st.id)
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
@@ -708,6 +806,12 @@ function renderHeader() {
       </button>
       <div class="topbar-controls ${ui.mobileMenuOpen ? '' : 'mobile-collapsed'}">
         ${renderThemeSwatches()}
+        <span class="status-pill is-online" id="db-saved-pill" title="${escapeHtml(t(ui.lang, 'permanentStorageTitle'))}">
+          ${escapeHtml(ui.dbSaveStatus === 'saving' ? t(ui.lang, 'dbSyncingBadge') : `${t(ui.lang, 'dbSavedBadge')}${ui.linkedFileName ? ' · 📄' : ''}`)}
+        </span>
+        <button class="btn btn-sm" id="open-db-backup-btn" type="button" title="${escapeHtml(t(ui.lang, 'dbBackupModalTitle'))}">
+          ${escapeHtml(t(ui.lang, 'dbBackupBtn'))}
+        </button>
         <span class="status-pill ${offline ? 'is-offline' : 'is-online'}" id="connectivity-badge">
           <span class="status-dot"></span>
           ${escapeHtml(offline ? t(ui.lang, 'offline') : t(ui.lang, 'online'))}
@@ -775,15 +879,226 @@ function renderEmptyStudentsCard() {
   `;
 }
 
+// ---------------- SYNCHRONIZED AYAH PLAYBACK & BACKUP HELPERS ----------------
+
+function getActiveListeningPage(fallbackPage = 1) {
+  if (ui.role === 'student') {
+    const scoped = getScope();
+    const st = scoped.students.find((s) => s.id === ui.selectedStudentId) || scoped.students[0];
+    return ui.studentMushafPage || Number(st?.lastRecitationPage) || fallbackPage || 1;
+  }
+  if (ui.role === 'teacher' && ui.showLoggerMushaf) {
+    return Number(ui.logger.startPage) || fallbackPage || 1;
+  }
+  if (ui.modal?.type === 'sessionMushaf') {
+    return Number(ui.modal.page) || fallbackPage || 1;
+  }
+  return Number(ui.mushafPage) || fallbackPage || 1;
+}
+
+function getAyahIndicatorLabel(info) {
+  if (!info) return '';
+  const surahText = getSurahName(info.surahNum);
+  return ui.lang === 'ar'
+    ? `🎵 ${surahText} — الآية ${info.ayahNum} (صفحة ${info.page})`
+    : `🎵 ${surahText} — Ayah ${info.ayahNum} (Page ${info.page})`;
+}
+
+function highlightAyahInDom(info) {
+  ui.activePlayingAyah = info || null;
+  document.querySelectorAll('.ayah-span.ayah-playing').forEach((el) => el.classList.remove('ayah-playing'));
+  const indicator = document.getElementById('active-ayah-indicator-text');
+  if (info?.key) {
+    const matching = document.querySelectorAll(`.ayah-span[data-ayah-key="${info.key}"]`);
+    matching.forEach((el) => el.classList.add('ayah-playing'));
+    if (matching[0] && typeof matching[0].scrollIntoView === 'function') {
+      try { matching[0].scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+    }
+    if (indicator) {
+      indicator.textContent = `${t(ui.lang, 'syncPlayingLabel')}: ${getAyahIndicatorLabel(info)}`;
+    }
+  } else if (indicator) {
+    indicator.textContent = t(ui.lang, 'approxSurahSyncNote');
+  }
+}
+
+function resolveDefaultAyahForContext(pageNum) {
+  if (!ui.mushaf) return null;
+  const p = Math.max(1, Math.min(604, Number(pageNum) || getActiveListeningPage(1)));
+  const pageAyahs = getPageAyahs(ui.mushaf, p);
+  if (pageAyahs.length === 0) return null;
+  const [surahNum, ayahNum] = pageAyahs[0];
+  return { surahNum, ayahNum, page: p, key: `${surahNum}:${ayahNum}` };
+}
+
+function playSyncedAyah(target, { autoplay = true } = {}) {
+  const activePage = getActiveListeningPage(1);
+  const resolved = target && target.surahNum && target.ayahNum
+    ? {
+        surahNum: Number(target.surahNum),
+        ayahNum: Number(target.ayahNum),
+        page: Number(target.page) || getNextAyahInMushaf(ui.mushaf, activePage, `${target.surahNum}:${target.ayahNum}`, 0)?.page || activePage,
+        key: target.key || `${target.surahNum}:${target.ayahNum}`,
+      }
+    : resolveDefaultAyahForContext(activePage);
+  if (!resolved) return;
+
+  ui.syncedAyahPlayMode = true;
+  ui.activePlayingAyah = resolved;
+
+  let needsRender = false;
+  if (ui.autoPageTurn) {
+    if (ui.role === 'mushaf' && ui.mushafPage !== resolved.page) {
+      ui.mushafPage = resolved.page;
+      needsRender = true;
+    } else if (ui.role === 'student' && (ui.studentMushafPage !== resolved.page || ui.studentAudioSurah !== resolved.surahNum)) {
+      ui.studentMushafPage = resolved.page;
+      ui.studentAudioSurah = resolved.surahNum;
+      needsRender = true;
+    } else if (ui.role === 'teacher' && ui.showLoggerMushaf && ui.logger.startPage !== resolved.page) {
+      ui.logger.startPage = resolved.page;
+      if (ui.logger.endPage < resolved.page) ui.logger.endPage = resolved.page;
+      needsRender = true;
+    }
+  } else if (ui.role === 'student' && ui.studentAudioSurah !== resolved.surahNum) {
+    ui.studentAudioSurah = resolved.surahNum;
+    needsRender = true;
+  }
+
+  const ayahSrc = getAyahAudioSource(resolved.surahNum, resolved.ayahNum, ui.audioReciter, true);
+  const audioEl = document.getElementById('quran-audio-player');
+
+  if (!audioEl && ui.modal?.type === 'sessionMushaf' && typeof Audio !== 'undefined') {
+    if (!ui._modalAudio) {
+      ui._modalAudio = new Audio();
+      ui._modalAudio.addEventListener('ended', () => {
+        if (ui.syncedAyahPlayMode && ui.modal?.type === 'sessionMushaf') {
+          stepSyncedAyah(1);
+        }
+      });
+    }
+    if (ayahSrc?.url && ui._modalAudio.src !== ayahSrc.url) {
+      ui._modalAudio.src = ayahSrc.url;
+      ui._modalAudio.load();
+    }
+    try { ui._modalAudio.playbackRate = Number(ui.audioSpeed) || 1; } catch {}
+    highlightAyahInDom(resolved);
+    if (autoplay) ui._modalAudio.play().catch(() => {});
+    return;
+  }
+
+  if (needsRender || !audioEl) {
+    ui.pendingAyahAudioPlay = {
+      ...resolved,
+      url: ayahSrc?.url || '',
+      label: ayahSrc?.label || '',
+      autoplay,
+    };
+    render();
+    return;
+  }
+
+  if (ayahSrc?.url && audioEl.src !== ayahSrc.url) {
+    audioEl.src = ayahSrc.url;
+    audioEl.dataset.fallbackSrc = '';
+    audioEl.load();
+  }
+  audioEl.loop = false;
+  try { audioEl.playbackRate = Number(ui.audioSpeed) || 1; } catch {}
+  const srcLabel = document.getElementById('audio-source-label');
+  if (srcLabel && ayahSrc) {
+    srcLabel.textContent = `✨ Ayah Sync: ${ayahSrc.label}`;
+  }
+  const syncBtn = document.getElementById('play-synced-ayah-btn');
+  if (syncBtn) syncBtn.classList.add('btn-primary');
+  highlightAyahInDom(resolved);
+  if (autoplay) {
+    audioEl.play().catch(() => {});
+  }
+}
+
+function stepSyncedAyah(direction = 1) {
+  if (!ui.mushaf) return;
+  const page = ui.activePlayingAyah?.page || getActiveListeningPage(1);
+  const next = getNextAyahInMushaf(ui.mushaf, page, ui.activePlayingAyah?.key || '', direction);
+  if (next) {
+    playSyncedAyah(next, { autoplay: true });
+  }
+}
+
+function downloadJsonBackupFile(stateObj, filenameOverride = '') {
+  const summary = buildDailyBackupEmailSummary(stateObj, ui.lang);
+  const fname = filenameOverride || summary.filename;
+  const bytes = new TextEncoder().encode(summary.jsonContent);
+  triggerDownload(
+    new Blob([bytes], { type: 'application/json;charset=utf-8;' }),
+    fname,
+    { bytes, rawText: summary.jsonContent }
+  );
+  return summary;
+}
+
+async function performDailyBackupSend(stateObj, { silent = false } = {}) {
+  const settings = stateObj?.backupSettings || {};
+  const today = getLocalTodayDateStr();
+  try {
+    const res = await sendBackupViaWebhookOrEmailJS(stateObj, ui.lang);
+    if (res.method === 'mailto') {
+      if (silent) return false;
+      downloadJsonBackupFile(stateObj, res.summary.filename);
+      const a = document.createElement('a');
+      a.href = res.mailtoUrl;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    recordBackupLog(stateObj, {
+      date: today,
+      method: res.method,
+      recipientEmail: settings.recipientEmail || '',
+      status: 'sent',
+      details: `${res.summary.stats.studentsCount} st · ${res.summary.stats.sessionsCount} sess`,
+    });
+    await saveState(stateObj);
+    if (!silent) {
+      showToast(t(ui.lang, 'backupSentToast'));
+      render();
+    }
+    return true;
+  } catch (err) {
+    recordBackupLog(stateObj, {
+      date: today,
+      method: settings.deliveryMethod || 'mailto',
+      recipientEmail: settings.recipientEmail || '',
+      status: 'error',
+      details: err?.message || 'dispatch_failed',
+    });
+    await saveState(stateObj);
+    if (!silent) {
+      showToast(`${t(ui.lang, 'cloudError')}: ${err?.message || 'Backup error'}`);
+      render();
+    }
+    return false;
+  }
+}
+
 // ---------------- FULL MUSHAF RENDERER ----------------
 
-function renderMushafPageBlock(pageNum, interactiveForLogger = false) {
+function renderMushafPageBlock(pageNum, optionsOrInteractive = false) {
   if (!ui.mushaf) {
     return `<div class="card" style="text-align:center; padding: 28px;"><p class="muted">${escapeHtml(t(ui.lang, 'mushafLoading'))}</p></div>`;
   }
+  const opts = typeof optionsOrInteractive === 'boolean'
+    ? { interactiveMark: optionsOrInteractive }
+    : (optionsOrInteractive || {});
+
   const p = Math.max(1, Math.min(604, Number(pageNum) || 1));
   const ayahs = getPageAyahs(ui.mushaf, p);
   const juzNum = pageToJuz(p);
+  const surface = opts.surface || 'mushaf';
+  const sessionMarksMap = opts.highlightSessionMap || (surface === 'modal' ? {} : ui.markedAyahs);
+  const savedMistakesPageMap = opts.studentMistakesMap?.[String(p)] || null;
 
   let html = '';
   let lastSurah = null;
@@ -800,25 +1115,55 @@ function renderMushafPageBlock(pageNum, interactiveForLogger = false) {
       cleanText = cleanText.replace(/^بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ\s*/, '');
     }
     const key = `${surahNum}:${ayahNum}`;
-    const markedType = ui.markedAyahs[key];
-    const markedClass = markedType ? `marked-${markedType}` : '';
-    html += `<span class="ayah-span ${markedClass}" ${interactiveForLogger ? `data-mark-ayah="${key}" data-surah-num="${surahNum}" data-ayah-num="${ayahNum}"` : ''}>${escapeHtml(cleanText)}<span class="ayah-num">${ayahNum}</span></span> `;
+    const markedType = sessionMarksMap?.[key];
+    const savedErr = savedMistakesPageMap?.[key];
+    const isPlaying = ui.activePlayingAyah?.key === key && (!opts.disablePlayHighlight);
+
+    const classes = ['ayah-span'];
+    if (markedType) classes.push(`marked-${markedType}`);
+    if (savedErr) classes.push('student-saved-mistake', `saved-${savedErr.type}`);
+    if (isPlaying) classes.push('ayah-playing');
+
+    const titleAttr = savedErr
+      ? `title="${escapeHtml(`${t(ui.lang, `mistakes.${savedErr.type}`)} (${savedErr.count || 1}x)`)}"`
+      : '';
+
+    html += `<span class="${classes.join(' ')}" data-ayah-key="${key}" data-surah-num="${surahNum}" data-ayah-num="${ayahNum}" data-page-num="${p}" ${opts.interactiveMark ? `data-mark-ayah="${key}"` : ''} ${opts.interactivePlay ? `data-play-ayah="${key}"` : ''} ${titleAttr}>${escapeHtml(cleanText)}<span class="ayah-num">${ayahNum}</span></span> `;
     lastSurah = surahNum;
   }
 
+  const showActiveBar = surface !== 'modal' && (ui.activePlayingAyah || opts.interactivePlay || ui.syncedAyahPlayMode);
+
   return `
-    <div class="mushaf-page-frame">
-      <div class="row-wrap" style="justify-content: space-between; border-bottom: 1px solid var(--mushaf-border); padding-bottom: 10px; margin-bottom: 14px;">
+    <div class="mushaf-page-frame" data-mushaf-surface="${surface}">
+      <div class="row-wrap" style="justify-content: space-between; border-bottom: 1px solid var(--mushaf-border); padding-bottom: 10px; margin-bottom: 10px;">
         <strong>${escapeHtml(t(ui.lang, 'juzLabel'))} ${juzNum} — ${escapeHtml(ui.lang === 'ar' ? JUZ_LIST[juzNum - 1].ar : JUZ_LIST[juzNum - 1].en)}</strong>
         <span class="badge badge-good">${escapeHtml(t(ui.lang, 'mushafPageLabel'))} ${p} / 604</span>
       </div>
+      ${
+        showActiveBar
+          ? `<div class="active-ayah-bar">
+               <span id="active-ayah-indicator-text" style="font-weight: 600; color: var(--primary);">
+                 ${
+                   ui.activePlayingAyah
+                     ? `${escapeHtml(t(ui.lang, 'syncPlayingLabel'))}: ${escapeHtml(getAyahIndicatorLabel(ui.activePlayingAyah))}`
+                     : escapeHtml(t(ui.lang, 'clickAnyAyahToPlay'))
+                 }
+               </span>
+               <div class="row-wrap" style="gap: 4px;">
+                 <button type="button" class="btn btn-sm" data-step-ayah="-1">${escapeHtml(t(ui.lang, 'prevAyahBtn'))}</button>
+                 <button type="button" class="btn btn-sm" data-step-ayah="1">${escapeHtml(t(ui.lang, 'nextAyahBtn'))}</button>
+               </div>
+             </div>`
+          : ''
+      }
       <div class="mushaf-text" style="font-size: ${ui.mushafFontSize}px;">
         ${html}
       </div>
       <div class="row-wrap" style="justify-content: space-between; border-top: 1px solid var(--mushaf-border); padding-top: 12px; margin-top: 16px;">
-        <button type="button" class="btn btn-sm" data-mushaf-nav="${Math.max(1, p - 1)}" ${p <= 1 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'mushafPrevPage'))}</button>
+        <button type="button" class="btn btn-sm" data-mushaf-nav="${Math.max(1, p - 1)}" data-nav-surface="${surface}" ${p <= 1 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'mushafPrevPage'))}</button>
         <span class="muted">${lastSurah ? escapeHtml(getSurahName(lastSurah)) : ''}</span>
-        <button type="button" class="btn btn-sm" data-mushaf-nav="${Math.min(604, p + 1)}" ${p >= 604 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'mushafNextPage'))}</button>
+        <button type="button" class="btn btn-sm" data-mushaf-nav="${Math.min(604, p + 1)}" data-nav-surface="${surface}" ${p >= 604 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'mushafNextPage'))}</button>
       </div>
     </div>
   `;
@@ -828,7 +1173,15 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
   const s = getSurah(surahNum);
   const localCount = Object.keys(ui.localAudioMap || {}).length;
   const activeReciter = ui.audioReciter || 'hudhaifi_local';
-  const src = getSurahAudioSource(s.num, activeReciter, ui.localAudioMap);
+  const surahSrc = getSurahAudioSource(s.num, activeReciter, ui.localAudioMap);
+
+  const syncedAyah = ui.syncedAyahPlayMode
+    ? (ui.pendingAyahAudioPlay || ui.activePlayingAyah || resolveDefaultAyahForContext(getActiveListeningPage(s.startPage)))
+    : null;
+  const ayahSrc = syncedAyah ? getAyahAudioSource(syncedAyah.surahNum, syncedAyah.ayahNum, activeReciter, true) : null;
+  const effectiveSrcUrl = ayahSrc?.url || surahSrc?.url || '';
+  const effectiveLabel = ayahSrc ? `✨ Ayah Sync: ${ayahSrc.label}` : surahSrc?.label || '';
+  const effectiveFallback = ayahSrc ? '' : (surahSrc?.fallbackUrl || '');
 
   return `
     <div class="card" style="padding: ${compact ? '12px' : '14px 16px'}; border-color: var(--primary); background: var(--surface-subtle);">
@@ -844,7 +1197,7 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
         <div class="row-wrap">
           <input type="file" id="audio-folder-input" webkitdirectory directory multiple accept="audio/*" style="display:none;" />
           <input type="file" id="audio-files-input" multiple accept="audio/*" style="display:none;" />
-          ${src ? `<a href="${escapeHtml(src.downloadUrl)}" download="${escapeHtml(src.label)}" target="_blank" rel="noopener" class="btn btn-gold btn-sm" style="text-decoration:none;">${escapeHtml(t(ui.lang, 'downloadSurahMp3Btn'))}</a>` : ''}
+          ${surahSrc ? `<a href="${escapeHtml(surahSrc.downloadUrl)}" download="${escapeHtml(surahSrc.label)}" target="_blank" rel="noopener" class="btn btn-gold btn-sm" style="text-decoration:none;">${escapeHtml(t(ui.lang, 'downloadSurahMp3Btn'))}</a>` : ''}
           ${showSurahSelect ? `<button type="button" class="btn btn-sm" data-open-mushaf-page="${s.startPage}">${escapeHtml(t(ui.lang, 'openMushafBtn'))}</button>` : ''}
           <button type="button" class="btn btn-primary btn-sm" id="link-audio-folder-btn">${escapeHtml(t(ui.lang, 'audioLinkFolderBtn'))}</button>
           <button type="button" class="btn btn-sm" id="link-audio-files-btn">${escapeHtml(t(ui.lang, 'audioLinkFilesBtn'))}</button>
@@ -862,22 +1215,34 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
         <select id="audio-reciter-select" class="select" style="width:auto; min-width: 210px; padding:6px 10px; font-size:12px;">
           ${QURAN_RECITERS.map((r) => `<option value="${r.id}" ${activeReciter === r.id ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? r.nameAr : r.nameEn)}</option>`).join('')}
         </select>
+        <button type="button" class="btn btn-sm ${ui.syncedAyahPlayMode ? 'btn-primary' : 'btn-gold'}" id="play-synced-ayah-btn" ${!ui.mushaf ? 'disabled' : ''}>
+          ${escapeHtml(t(ui.lang, 'syncPlayAyahsBtn'))}
+        </button>
+        <button type="button" class="btn btn-sm" data-step-ayah="-1" ${!ui.mushaf ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'prevAyahBtn'))}</button>
+        <button type="button" class="btn btn-sm" data-step-ayah="1" ${!ui.mushaf ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'nextAyahBtn'))}</button>
         <button type="button" class="btn btn-sm" data-audio-surah="${Math.max(1, s.num - 1)}" ${s.num <= 1 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'audioPrevSurah'))}</button>
         <button type="button" class="btn btn-sm" data-audio-surah="${Math.min(114, s.num + 1)}" ${s.num >= 114 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'audioNextSurah'))}</button>
         <select id="audio-speed-select" class="select" style="width:auto; padding:6px 8px; font-size:12px;" title="${escapeHtml(t(ui.lang, 'audioSpeedLabel'))}">
           ${[0.75, 1, 1.25, 1.5].map((sp) => `<option value="${sp}" ${Number(ui.audioSpeed) === sp ? 'selected' : ''}>${sp}x</option>`).join('')}
         </select>
-        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; cursor:pointer;">
+        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; cursor:pointer;">
           <input type="checkbox" id="audio-loop-checkbox" ${ui.audioLoop ? 'checked' : ''} />
           <span>🔁 ${escapeHtml(t(ui.lang, 'audioRepeatLabel'))}</span>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="audio-auto-page-turn" ${ui.autoPageTurn ? 'checked' : ''} />
+          <span>📄 ${escapeHtml(t(ui.lang, 'autoPageTurnLabel'))}</span>
         </label>
       </div>
 
       ${
-        src
+        effectiveSrcUrl
           ? `<div class="stack-sm">
-               <audio id="quran-audio-player" controls preload="metadata" ${ui.audioLoop ? 'loop' : ''} src="${escapeHtml(src.url)}" data-fallback-src="${escapeHtml(src.fallbackUrl || '')}" style="width: 100%; height: 40px;"></audio>
-               <div class="muted" style="font-size: 11.5px;" dir="ltr">${src.isLocal ? '📁 Local Offline:' : '🌐 Stream:'} ${escapeHtml(src.label)}</div>
+               <audio id="quran-audio-player" controls preload="metadata" ${ui.audioLoop && !ui.syncedAyahPlayMode ? 'loop' : ''} src="${escapeHtml(effectiveSrcUrl)}" data-fallback-src="${escapeHtml(effectiveFallback)}" data-surah-num="${syncedAyah?.surahNum || s.num}" style="width: 100%; height: 40px;"></audio>
+               <div class="row-between" style="flex-wrap: wrap; gap: 6px;">
+                 <div class="muted" id="audio-source-label" style="font-size: 11.5px;" dir="ltr">${ayahSrc ? '✨' : (surahSrc?.isLocal ? '📁 Local Offline:' : '🌐 Stream:')} ${escapeHtml(effectiveLabel)}</div>
+                 ${!ui.syncedAyahPlayMode ? `<div class="muted" style="font-size: 11.5px;">${escapeHtml(t(ui.lang, 'approxSurahSyncNote'))}</div>` : ''}
+               </div>
              </div>`
           : `<div class="muted" style="font-size: 12.5px; padding: 8px 10px; border-radius: 8px; border: 1px dashed var(--border); background: var(--surface);">
                ${escapeHtml(t(ui.lang, 'audioNoLocalFile'))}
@@ -890,6 +1255,8 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
 function renderMushafView() {
   const canMark = ui.authUser.role === 'teacher' || ui.authUser.role === 'supervisor';
   const currentSurahNum = getSurahForPage(ui.mushafPage);
+  const focusStudent = state.students.find((s) => s.id === (ui.logger.studentId || ui.selectedStudentId));
+
   return `
     <section class="stack-md">
       ${renderQuranAudioBar(currentSurahNum, false)}
@@ -901,6 +1268,13 @@ function renderMushafView() {
             <p class="muted" style="margin: 2px 0 0;">${ui.mushaf ? `${ui.mushaf.totalSurahs} سورة · ${ui.mushaf.totalAyahs} آية · ${ui.mushaf.totalPages} صفحة` : ''}</p>
           </div>
           <div class="row-wrap">
+            ${
+              canMark && focusStudent && Number(focusStudent.lastRecitationPage) > 0
+                ? `<button type="button" class="btn btn-gold btn-sm" id="jump-focus-student-page-btn" data-mushaf-nav="${focusStudent.lastRecitationPage}" data-nav-surface="mushaf">
+                     ${escapeHtml(t(ui.lang, 'openLastStudentPageBtn'))} (${focusStudent.lastRecitationPage})
+                   </button>`
+                : ''
+            }
             <select id="mushaf-surah-jump" class="select" style="width:auto; padding:6px 10px; font-size:12px;">
               ${SURAHS.map((s) => `<option value="${s.startPage}" ${ui.mushafPage >= s.startPage && ui.mushafPage <= s.endPage ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? `${s.num}. ${s.ar}` : `${s.num}. ${s.en}`)}</option>`).join('')}
             </select>
@@ -930,7 +1304,7 @@ function renderMushafView() {
                           ${ui.mushafResults
                             .map(
                               (r) => `
-                            <button type="button" class="btn btn-sm" style="justify-content:space-between; text-align:start; white-space:normal;" data-mushaf-nav="${r.page}">
+                            <button type="button" class="btn btn-sm" style="justify-content:space-between; text-align:start; white-space:normal;" data-mushaf-nav="${r.page}" data-nav-surface="mushaf">
                               <span style="font-family: serif; font-size: 15px;">${escapeHtml(r.text.slice(0, 110))}${r.text.length > 110 ? '…' : ''}</span>
                               <span class="badge badge-good">${escapeHtml(getSurahName(r.surahNum))} : ${r.ayahNum} (ص ${r.page})</span>
                             </button>
@@ -945,22 +1319,36 @@ function renderMushafView() {
 
         ${
           canMark
-            ? `<div class="row-wrap" style="margin-bottom: 10px; padding: 8px 12px; border-radius: 10px; background: var(--primary-soft);">
-                 <span class="muted" style="font-size: 12px; color: var(--primary); font-weight: 600;">${escapeHtml(t(ui.lang, 'mushafTapHint'))}</span>
-                 <div class="row-wrap" style="margin-inline-start: auto;">
-                   ${Object.entries(MISTAKE_WEIGHTS)
-                     .map(
-                       ([k, w]) =>
-                         `<button type="button" class="btn btn-sm ${ui.activeMistakeBrush === k ? 'btn-primary' : ''}" data-brush="${k}">${escapeHtml(t(ui.lang, `mistakes.${k}`))} (${w.toFixed(2)})</button>`
-                     )
-                     .join('')}
+            ? `<div class="row-wrap" style="margin-bottom: 10px; padding: 8px 12px; border-radius: 10px; background: var(--primary-soft); justify-content: space-between; gap: 8px;">
+                 <div class="row-wrap" style="gap: 6px; align-items: center;">
+                   <span style="font-size: 12px; font-weight: 700; color: var(--primary);">${escapeHtml(t(ui.lang, 'clickAyahActionLabel'))}</span>
+                   <button type="button" class="btn btn-sm ${ui.mushafClickMode === 'listen' ? 'btn-primary' : ''}" data-mushaf-click-mode="listen">${escapeHtml(t(ui.lang, 'clickActionListen'))}</button>
+                   <button type="button" class="btn btn-sm ${ui.mushafClickMode === 'mark' ? 'btn-primary' : ''}" data-mushaf-click-mode="mark">${escapeHtml(t(ui.lang, 'clickActionMark'))}</button>
                  </div>
+                 ${
+                   ui.mushafClickMode === 'mark'
+                     ? `<div class="row-wrap">
+                          ${Object.entries(MISTAKE_WEIGHTS)
+                            .map(
+                              ([k, w]) =>
+                                `<button type="button" class="btn btn-sm ${ui.activeMistakeBrush === k ? 'btn-primary' : ''}" data-brush="${k}">${escapeHtml(t(ui.lang, `mistakes.${k}`))} (${w.toFixed(2)})</button>`
+                            )
+                            .join('')}
+                          <button type="button" class="btn btn-sm ${ui.activeMistakeBrush === 'clear' ? 'btn-primary' : ''}" data-brush="clear">${escapeHtml(t(ui.lang, 'mistakeBrushClear'))}</button>
+                        </div>`
+                     : `<span class="muted" style="font-size: 12px;">${escapeHtml(t(ui.lang, 'clickAnyAyahToPlay'))}</span>`
+                 }
                </div>`
             : ''
         }
       </div>
 
-      ${renderMushafPageBlock(ui.mushafPage, canMark)}
+      ${renderMushafPageBlock(ui.mushafPage, {
+        interactiveMark: canMark && ui.mushafClickMode === 'mark',
+        interactivePlay: !canMark || ui.mushafClickMode === 'listen',
+        studentMistakesMap: focusStudent?.mushafMistakes || null,
+        surface: 'mushaf',
+      })}
 
       <!-- SHA-256 Quran File Verifier -->
       <div class="card">
@@ -1196,36 +1584,41 @@ function renderTeacherView() {
                               subStudents.length === 0
                                 ? `<div class="muted" style="font-size:11.5px;">—</div>`
                                 : `<div class="attendance-grid">
-                                    ${subStudents
-                                      .map((st) => {
-                                        const status = todayAtt[st.id] || 'present';
-                                        const an = calcStudentAnalytics(st, state.sessions, state.attendance);
-                                        const isSelectedInLogger = log.studentId === st.id;
-                                        return `
-                                          <div class="att-row" style="${isSelectedInLogger && canEditCircle ? 'border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary);' : ''}">
-                                            <div style="min-width:0;">
-                                              <div class="att-name" title="${escapeHtml(getStudentName(st))}">${escapeHtml(getStudentName(st))}</div>
-                                              <div class="muted" style="font-size:11.5px;">${escapeHtml(t(ui.lang, 'juzLabel'))} ${an.activeJuz.num} · ${an.overallMasteryScore}%</div>
+                                      ${subStudents
+                                        .map((st) => {
+                                          const status = todayAtt[st.id] || 'present';
+                                          const an = calcStudentAnalytics(st, state.sessions, state.attendance);
+                                          const isSelectedInLogger = log.studentId === st.id;
+                                          const stErrCount = getStudentMistakePages(st).reduce((s, g) => s + g.count, 0);
+                                          return `
+                                            <div class="att-row" style="${isSelectedInLogger && canEditCircle ? 'border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary);' : ''}">
+                                              <div style="min-width:0;">
+                                                <div class="att-name" title="${escapeHtml(getStudentName(st))}">${escapeHtml(getStudentName(st))}</div>
+                                                <div class="muted" style="font-size:11.5px;">
+                                                  ${escapeHtml(t(ui.lang, 'juzLabel'))} ${an.activeJuz.num} · ${an.overallMasteryScore}%
+                                                  ${st.lastRecitationPage > 0 ? ` · 📖 ص ${st.lastRecitationPage}` : ''}
+                                                  ${stErrCount > 0 ? ` · <span style="color:var(--danger); font-weight:700;">⚠ ${stErrCount}</span>` : ''}
+                                                </div>
+                                              </div>
+                                              ${
+                                                canEditCircle
+                                                  ? `<div class="row-wrap" style="gap:4px; flex-shrink:0;">
+                                                       <button class="btn btn-sm ${isSelectedInLogger ? 'btn-primary' : ''}" data-followup-student="${st.id}" type="button">${escapeHtml(t(ui.lang, 'followUpBtn'))}</button>
+                                                       <button class="att-btn att-${status}" data-att-student="${st.id}" type="button">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</button>
+                                                       <select class="select" style="width:auto; padding:3px 6px; font-size:11px; min-height:30px;" title="${escapeHtml(t(ui.lang, 'moveSubgroupLabel'))}" data-move-subgroup-student="${st.id}">
+                                                         ${STAGES.map((opt) => `<option value="${opt.id}" ${(st.stage || 'primary') === opt.id ? 'selected' : ''}>${escapeHtml(stageText(opt.id))}</option>`).join('')}
+                                                       </select>
+                                                       <button type="button" class="btn btn-sm" data-send-report-student="${st.id}" title="${escapeHtml(t(ui.lang, 'sendReportBtn'))}">📤</button>
+                                                     </div>`
+                                                  : `<div class="row-wrap" style="gap:4px;">
+                                                       <button type="button" class="btn btn-sm" data-goto-student="${st.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
+                                                       <button type="button" class="btn btn-sm" data-goto-parent="${st.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
+                                                     </div>`
+                                              }
                                             </div>
-                                            ${
-                                              canEditCircle
-                                                ? `<div class="row-wrap" style="gap:4px; flex-shrink:0;">
-                                                     <button class="btn btn-sm ${isSelectedInLogger ? 'btn-primary' : ''}" data-followup-student="${st.id}" type="button">${escapeHtml(t(ui.lang, 'followUpBtn'))}</button>
-                                                     <button class="att-btn att-${status}" data-att-student="${st.id}" type="button">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</button>
-                                                     <select class="select" style="width:auto; padding:3px 6px; font-size:11px; min-height:30px;" title="${escapeHtml(t(ui.lang, 'moveSubgroupLabel'))}" data-move-subgroup-student="${st.id}">
-                                                       ${STAGES.map((opt) => `<option value="${opt.id}" ${(st.stage || 'primary') === opt.id ? 'selected' : ''}>${escapeHtml(stageText(opt.id))}</option>`).join('')}
-                                                     </select>
-                                                     <button type="button" class="btn btn-sm" data-send-report-student="${st.id}" title="${escapeHtml(t(ui.lang, 'sendReportBtn'))}">📤</button>
-                                                   </div>`
-                                                : `<div class="row-wrap" style="gap:4px;">
-                                                     <button type="button" class="btn btn-sm" data-goto-student="${st.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
-                                                     <button type="button" class="btn btn-sm" data-goto-parent="${st.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
-                                                   </div>`
-                                            }
-                                          </div>
-                                        `;
-                                      })
-                                      .join('')}
+                                          `;
+                                        })
+                                        .join('')}
                                   </div>`
                             }
                           </div>
@@ -1251,6 +1644,13 @@ function renderTeacherView() {
               ${isSubstituteMode ? `<span class="badge badge-needsReview">🤝 ${escapeHtml(t(ui.lang, 'substituteBadge'))}</span>` : ''}
             </div>
             <div class="row-wrap">
+              ${
+                selectedStudent.lastRecitationPage > 0
+                  ? `<button type="button" class="btn btn-sm" id="open-logger-last-page-btn" data-open-logger-page="${selectedStudent.lastRecitationPage}">
+                       ${escapeHtml(t(ui.lang, 'openLastStudentPageBtn'))} (${selectedStudent.lastRecitationPage})
+                     </button>`
+                  : ''
+              }
               <button type="button" class="btn btn-gold btn-sm" id="toggle-logger-mushaf-btn">
                 ${escapeHtml(ui.showLoggerMushaf ? t(ui.lang, 'mushafHideInLogger') : t(ui.lang, 'mushafOpenInLogger'))}
               </button>
@@ -1265,7 +1665,7 @@ function renderTeacherView() {
                 ${loggerPool
                   .map(
                     (st) =>
-                      `<option value="${st.id}" ${st.id === selectedStudent.id ? 'selected' : ''}>${escapeHtml(getStudentName(st))} (${escapeHtml(stageText(st.stage))} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${st.currentJuz})</option>`
+                      `<option value="${st.id}" ${st.id === selectedStudent.id ? 'selected' : ''}>${escapeHtml(getStudentName(st))} (${escapeHtml(stageText(st.stage))} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${st.currentJuz}${st.lastRecitationPage > 0 ? ` · ص ${st.lastRecitationPage}` : ''})</option>`
                   )
                   .join('')}
               </select>
@@ -1326,18 +1726,59 @@ function renderTeacherView() {
 
           ${
             ui.showLoggerMushaf
-              ? `<div style="margin-top: 12px;" class="stack-sm">
+              ? (() => {
+                  const savedPages = getStudentMistakePages(selectedStudent);
+                  const currentPageErrors = savedPages.find((g) => g.page === Number(log.startPage))?.mistakes || [];
+                  return `<div style="margin-top: 12px;" class="stack-sm">
                    ${renderQuranAudioBar(log.surahNum, true)}
-                   <div class="row-wrap" style="justify-content:space-between; background: var(--primary-soft); padding: 8px 10px; border-radius: 10px;">
-                     <span style="font-size: 12px; font-weight: 600; color: var(--primary);">${escapeHtml(t(ui.lang, 'mushafTapHint'))}</span>
+                   <div class="row-wrap" style="justify-content:space-between; background: var(--primary-soft); padding: 8px 10px; border-radius: 10px; gap: 8px;">
+                     <div class="row-wrap" style="gap: 5px; align-items: center;">
+                       <span style="font-size: 12px; font-weight: 700; color: var(--primary);">${escapeHtml(t(ui.lang, 'clickAyahActionLabel'))}</span>
+                       <button type="button" class="btn btn-sm ${ui.loggerMushafClickMode === 'mark' ? 'btn-primary' : ''}" data-logger-click-mode="mark">${escapeHtml(t(ui.lang, 'clickActionMark'))}</button>
+                       <button type="button" class="btn btn-sm ${ui.loggerMushafClickMode === 'listen' ? 'btn-primary' : ''}" data-logger-click-mode="listen">${escapeHtml(t(ui.lang, 'clickActionListen'))}</button>
+                     </div>
                      <div class="row-wrap">
                        ${Object.entries(MISTAKE_WEIGHTS)
                          .map(([k, w]) => `<button type="button" class="btn btn-sm ${ui.activeMistakeBrush === k ? 'btn-primary' : ''}" data-brush="${k}">${escapeHtml(t(ui.lang, `mistakes.${k}`))} (${w.toFixed(2)})</button>`)
                          .join('')}
+                       <button type="button" class="btn btn-sm ${ui.activeMistakeBrush === 'clear' ? 'btn-primary' : ''}" data-brush="clear">${escapeHtml(t(ui.lang, 'mistakeBrushClear'))}</button>
+                       ${Object.keys(ui.markedAyahs || {}).length > 0 ? `<button type="button" class="btn btn-sm" id="clear-marked-ayahs-btn">${escapeHtml(t(ui.lang, 'clearMarkedAyahsBtn'))}</button>` : ''}
                      </div>
                    </div>
-                   ${renderMushafPageBlock(log.startPage, true)}
-                 </div>`
+                   ${renderMushafPageBlock(log.startPage, {
+                     interactiveMark: ui.loggerMushafClickMode === 'mark',
+                     interactivePlay: ui.loggerMushafClickMode === 'listen',
+                     studentMistakesMap: selectedStudent?.mushafMistakes || null,
+                     surface: 'logger',
+                   })}
+                   ${
+                     savedPages.length > 0
+                       ? `<div class="card-flat" style="padding: 10px 12px;">
+                            <div class="row-between" style="flex-wrap: wrap; gap: 6px; margin-bottom: 6px;">
+                              <strong style="font-size: 12px;">${escapeHtml(t(ui.lang, 'savedMistakePagesTitle'))} (${escapeHtml(getStudentName(selectedStudent))})</strong>
+                              <div class="row-wrap" style="gap: 4px;">
+                                ${savedPages.map((g) => `<button type="button" class="btn btn-sm ${g.page === Number(log.startPage) ? 'btn-primary' : ''}" data-mushaf-nav="${g.page}" data-nav-surface="logger">ص ${g.page} (${g.count})</button>`).join('')}
+                              </div>
+                            </div>
+                            ${
+                              currentPageErrors.length > 0
+                                ? `<div class="row-wrap" style="gap: 6px;">
+                                     ${currentPageErrors
+                                       .map(
+                                         (err) => `<span class="badge badge-needsReview" style="gap: 6px;">
+                                           ${escapeHtml(getSurahName(err.surahNum))} : ${err.ayahNum} (${escapeHtml(t(ui.lang, `mistakes.${err.type}`))})
+                                           <button type="button" class="btn btn-sm" style="padding:1px 6px; font-size:11px;" data-clear-student-mistake="${selectedStudent.id}" data-page="${log.startPage}" data-ayah-key="${err.key}">${escapeHtml(t(ui.lang, 'clearMistakeBtn'))}</button>
+                                         </span>`
+                                       )
+                                       .join('')}
+                                   </div>`
+                                : ''
+                            }
+                          </div>`
+                       : ''
+                   }
+                 </div>`;
+                })()
               : ''
           }
 
@@ -1387,6 +1828,7 @@ function renderTeacherView() {
                       const m = calcSessionMetrics(s);
                       const band = getMasteryBand(m.masteryScore);
                       const canDel = canEditStudentProgress(state, ui.authUser, s.studentId);
+                      const errCount = (s.ayahErrors?.length) || Object.keys(s.markedAyahs || {}).length;
                       return `
                         <div style="border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--surface-subtle);">
                           <div class="row-wrap" style="justify-content: space-between; margin-bottom: 4px;">
@@ -1399,11 +1841,14 @@ function renderTeacherView() {
                               <span class="badge ${s.syncStatus === 'queued' ? 'badge-queued' : 'badge-synced'}">${escapeHtml(s.syncStatus === 'queued' ? t(ui.lang, 'queuedBadge') : t(ui.lang, 'syncedBadge'))}</span>
                             </div>
                           </div>
-                          <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} (${escapeHtml(t(ui.lang, 'juzLabel'))} ${m.juz})${s.recordedByName ? ` · ${escapeHtml(s.recordedByName)}` : ''}</div>
+                          <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ص ${s.startPage}${s.endPage > s.startPage ? `–${s.endPage}` : ''} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} (${escapeHtml(t(ui.lang, 'juzLabel'))} ${m.juz})${errCount > 0 ? ` · <strong style="color:var(--danger);">⚠ ${errCount}</strong>` : ''}${s.recordedByName ? ` · ${escapeHtml(s.recordedByName)}` : ''}</div>
                           ${s.notes ? `<div style="margin-top: 5px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--surface); border-inline-start: 3px solid var(--primary);">📝 ${escapeHtml(s.notes)}</div>` : ''}
                           <div class="row-wrap" style="justify-content: space-between; margin-top: 6px; font-size: 12px;">
                             <span class="muted">${escapeHtml(formatDate(s.date, ui.lang))} · ${escapeHtml(t(ui.lang, 'errorDensity'))}: <strong>${m.errorDensity}</strong></span>
-                            ${canDel ? `<button type="button" class="btn-danger-ghost" data-delete-session="${s.id}">${escapeHtml(t(ui.lang, 'deleteSession'))}</button>` : ''}
+                            <div class="row-wrap" style="gap:4px;">
+                              <button type="button" class="btn btn-sm" data-open-session-mushaf="${s.id}">${escapeHtml(t(ui.lang, 'viewSessionMushafBtn'))}</button>
+                              ${canDel ? `<button type="button" class="btn-danger-ghost" data-delete-session="${s.id}">${escapeHtml(t(ui.lang, 'deleteSession'))}</button>` : ''}
+                            </div>
                           </div>
                         </div>
                       `;
@@ -1427,14 +1872,18 @@ function renderTeacherView() {
                            const st = state.students.find((x) => x.id === s.studentId);
                            const m = calcSessionMetrics(s);
                            const band = getMasteryBand(m.masteryScore);
+                           const errCount = (s.ayahErrors?.length) || Object.keys(s.markedAyahs || {}).length;
                            return `
                              <div style="border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--surface-subtle);">
                                <div class="row-wrap" style="justify-content: space-between; margin-bottom: 4px;">
                                  <strong>${st ? escapeHtml(getStudentName(st)) : ''} ${st ? stageBadge(st.stage) : ''}</strong>
                                  <span class="badge badge-${band}">${m.masteryScore}%</span>
                                </div>
-                               <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} · ${escapeHtml(formatDate(s.date, ui.lang))}</div>
+                               <div class="muted">${escapeHtml(getSurahName(s.surahNum))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ص ${s.startPage}${s.endPage > s.startPage ? `–${s.endPage}` : ''} · ${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))} · ${escapeHtml(formatDate(s.date, ui.lang))}${errCount > 0 ? ` · ⚠ ${errCount}` : ''}</div>
                                ${s.notes ? `<div style="margin-top: 5px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--surface); border-inline-start: 3px solid var(--primary);">📝 ${escapeHtml(s.notes)}</div>` : ''}
+                               <div style="margin-top: 6px; display:flex; justify-content:flex-end;">
+                                 <button type="button" class="btn btn-sm" data-open-session-mushaf="${s.id}">${escapeHtml(t(ui.lang, 'viewSessionMushafBtn'))}</button>
+                               </div>
                              </div>
                            `;
                          })
@@ -1548,8 +1997,22 @@ function renderSupervisorView() {
   const visibleRequests = getVisibleRequests();
   const pendingReqCount = visibleRequests.filter((r) => r.status === 'pending').length;
 
+  const showBackupBanner = isEndOfDayBackupDue(state) && ui.eodBannerDismissedDate !== todayIso();
+
   return `
     <section class="stack-md">
+      ${
+        showBackupBanner
+          ? `<div class="backup-due-banner">
+               <div style="font-weight: 700; font-size: 13px;">${escapeHtml(t(ui.lang, 'backupDueBannerText'))} (${escapeHtml(state.backupSettings?.recipientEmail || '')})</div>
+               <div class="row-wrap" style="gap: 6px;">
+                 <button type="button" class="btn btn-primary btn-sm" id="banner-send-backup-now-btn">${escapeHtml(t(ui.lang, 'sendBackupNowBtn'))}</button>
+                 <button type="button" class="btn btn-sm" id="banner-open-backup-modal-btn">${escapeHtml(t(ui.lang, 'dbBackupBtn'))}</button>
+                 <button type="button" class="btn btn-sm" id="banner-dismiss-backup-btn">${escapeHtml(t(ui.lang, 'close'))}</button>
+               </div>
+             </div>`
+          : ''
+      }
       <!-- Supervisor Action Command Bar (3-Level Add User + Region Filter + Center Report) -->
       <div class="card">
         <div class="card-header" style="margin-bottom: 10px;">
@@ -1747,6 +2210,7 @@ function renderSupervisorView() {
           <h2 class="card-title">${escapeHtml(t(ui.lang, 'mistakeDistribution'))}</h2>
           <div class="row-wrap">
             <input type="file" id="excel-file-input" accept=".xlsx,.csv,.tsv,.txt,.json" style="display:none;" />
+            <button type="button" class="btn btn-primary btn-sm" id="sup-open-db-backup-btn">${escapeHtml(t(ui.lang, 'dbBackupBtn'))}</button>
             <button type="button" class="btn btn-gold btn-sm" id="import-excel-btn">↑ ${escapeHtml(t(ui.lang, 'importExcelBtn'))}</button>
             <button type="button" class="btn btn-sm" id="paste-import-btn">📋 ${escapeHtml(t(ui.lang, 'pasteImportBtn'))}</button>
             <button type="button" class="btn btn-sm" id="download-template-btn">${escapeHtml(t(ui.lang, 'downloadTemplateBtn'))}</button>
@@ -1936,7 +2400,21 @@ function renderStudentView() {
         : t(ui.lang, 'insufficientData');
 
   const activeJuzSurahs = getSurahsInJuz(analytics.activeJuz.num);
-  const studentSurahNum = ui.studentAudioSurah || analytics.sessions[0]?.surahNum || activeJuzSurahs[0]?.num || 1;
+  const savedLastPage = Number(student.lastRecitationPage) || Number(analytics.sessions[0]?.endPage || analytics.sessions[0]?.startPage) || 0;
+  const studentPage = Math.max(
+    1,
+    Math.min(
+      604,
+      Number(ui.studentMushafPage) ||
+        (ui.studentAudioSurah ? getSurah(ui.studentAudioSurah).startPage : 0) ||
+        savedLastPage ||
+        activeJuzSurahs[0]?.startPage ||
+        1
+    )
+  );
+  const studentSurahNum = Number(ui.studentAudioSurah) || getSurahForPage(studentPage) || analytics.sessions[0]?.surahNum || activeJuzSurahs[0]?.num || 1;
+  const savedMistakePages = getStudentMistakePages(student);
+  const canClearMistakes = canEditStudentProgress(state, ui.authUser, student.id);
 
   return `
     <section class="stack-md">
@@ -1948,6 +2426,7 @@ function renderStudentView() {
               <span class="muted">${escapeHtml(getCircleName(getCircle(student.circleId)))}</span>
               ${regionBadge(getCircle(student.circleId).region)}
               ${stageBadge(student.stage)}
+              ${savedLastPage > 0 ? `<span class="badge badge-good">📖 ${escapeHtml(t(ui.lang, 'lastSavedPageLabel'))}: ${savedLastPage}</span>` : ''}
             </div>
           </div>
           <div class="row-wrap">
@@ -1967,6 +2446,70 @@ function renderStudentView() {
       </div>
 
       ${renderQuranAudioBar(studentSurahNum, false, true)}
+
+      <!-- Synchronized Interactive Listening Mushaf for Student -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'studentMushafListenTitle'))}</h2>
+            <p class="muted" style="margin: 2px 0 0;">${escapeHtml(t(ui.lang, 'clickAnyAyahToPlay'))}</p>
+          </div>
+          <div class="row-wrap">
+            ${
+              savedLastPage > 0
+                ? `<button type="button" class="btn btn-gold btn-sm" data-mushaf-nav="${savedLastPage}" data-nav-surface="student">
+                     ${escapeHtml(t(ui.lang, 'openLastStudentPageBtn'))} (${savedLastPage})
+                   </button>`
+                : ''
+            }
+            <button type="button" class="btn btn-sm" data-open-mushaf-page="${studentPage}">${escapeHtml(t(ui.lang, 'openMushafBtn'))}</button>
+          </div>
+        </div>
+        ${renderMushafPageBlock(studentPage, {
+          interactiveMark: false,
+          interactivePlay: true,
+          studentMistakesMap: student.mushafMistakes || null,
+          surface: 'student',
+        })}
+      </div>
+
+      <!-- Saved Student Recitation Pages & Mistakes -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">${escapeHtml(t(ui.lang, 'savedMistakePagesTitle'))}</h2>
+          <span class="badge ${savedMistakePages.length === 0 ? 'badge-excellent' : 'badge-needsReview'}">${savedMistakePages.reduce((s, g) => s + g.count, 0)}</span>
+        </div>
+        ${
+          savedMistakePages.length === 0
+            ? `<p class="muted" style="margin:0;">${escapeHtml(t(ui.lang, 'noSavedMistakePages'))}</p>`
+            : `<div class="stack-sm">
+                 ${savedMistakePages
+                   .map(
+                     (g) => `
+                   <div style="border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--surface-subtle);">
+                     <div class="row-between" style="flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+                       <strong>${escapeHtml(t(ui.lang, 'mushafPageLabel'))} ${g.page} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${pageToJuz(g.page)} (${g.count})</strong>
+                       <div class="row-wrap" style="gap:4px;">
+                         <button type="button" class="btn btn-primary btn-sm" data-mushaf-nav="${g.page}" data-nav-surface="student">${escapeHtml(t(ui.lang, 'loadMistakesIntoMushafBtn'))}</button>
+                       </div>
+                     </div>
+                     <div class="row-wrap" style="gap:6px;">
+                       ${g.mistakes
+                         .map(
+                           (err) => `<span class="badge badge-needsReview" style="gap:6px;">
+                             ${escapeHtml(getSurahName(err.surahNum))} : ${err.ayahNum} — ${escapeHtml(t(ui.lang, `mistakes.${err.type}`))} (${err.count || 1}x)
+                             ${canClearMistakes ? `<button type="button" class="btn btn-sm" style="padding:1px 6px; font-size:11px;" data-clear-student-mistake="${student.id}" data-page="${g.page}" data-ayah-key="${err.key}">${escapeHtml(t(ui.lang, 'clearMistakeBtn'))}</button>` : ''}
+                           </span>`
+                         )
+                         .join('')}
+                     </div>
+                   </div>
+                 `
+                   )
+                   .join('')}
+               </div>`
+        }
+      </div>
 
       <div class="kpi-grid">
         <div class="kpi-card"><div class="kpi-label">${escapeHtml(t(ui.lang, 'pointsLabel'))}</div><div class="kpi-value" style="color: var(--gold);">${analytics.points.toLocaleString()}</div><div class="kpi-sub">${analytics.unlockedBadgesCount} / ${analytics.badges.length} ${escapeHtml(t(ui.lang, 'unlocked'))}</div></div>
@@ -2040,14 +2583,18 @@ function renderStudentView() {
                   .map((s) => {
                     const m = calcSessionMetrics(s);
                     const band = getMasteryBand(m.masteryScore);
+                    const errCount = (s.ayahErrors?.length) || Object.keys(s.markedAyahs || {}).length;
                     return `
                       <div style="border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--surface-subtle);">
                         <div class="row-wrap" style="justify-content: space-between; margin-bottom: 4px;">
                           <strong>${escapeHtml(getSurahName(s.surahNum))} (${s.pagesRecited} ${escapeHtml(t(ui.lang, 'pagesUnit'))})</strong>
                           <span class="badge badge-${band}">${m.masteryScore}%</span>
                         </div>
-                        <div class="muted">${escapeHtml(formatDate(s.date, ui.lang))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${m.juz} · ${escapeHtml(t(ui.lang, 'errorDensity'))}: <strong>${m.errorDensity}</strong></div>
+                        <div class="muted">${escapeHtml(formatDate(s.date, ui.lang))} · ${escapeHtml(t(ui.lang, `types.${s.type}`))} · ص ${s.startPage}${s.endPage > s.startPage ? `–${s.endPage}` : ''} · ${escapeHtml(t(ui.lang, 'juzLabel'))} ${m.juz} · ${escapeHtml(t(ui.lang, 'errorDensity'))}: <strong>${m.errorDensity}</strong>${errCount > 0 ? ` · ⚠ ${errCount}` : ''}</div>
                         ${s.notes ? `<div style="margin-top: 5px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--surface); border-inline-start: 3px solid var(--primary);">📝 ${escapeHtml(s.notes)}</div>` : ''}
+                        <div style="margin-top: 6px; display:flex; justify-content:flex-end;">
+                          <button type="button" class="btn btn-sm" data-open-session-mushaf="${s.id}">${escapeHtml(t(ui.lang, 'viewSessionMushafBtn'))}</button>
+                        </div>
                       </div>
                     `;
                   })
@@ -2784,6 +3331,265 @@ function renderModals() {
       </div>
     `;
   }
+
+  if (m.type === 'sessionMushaf') {
+    const sess = (state.sessions || []).find((s) => s.id === m.sessionId);
+    if (!sess) return '';
+    const st = (state.students || []).find((x) => x.id === sess.studentId);
+    const activePage = Math.max(1, Math.min(604, Number(m.page) || Number(sess.startPage) || 1));
+    const pageSpan = [];
+    for (let pg = Number(sess.startPage) || activePage; pg <= Math.min(604, (Number(sess.endPage) || activePage)); pg++) {
+      pageSpan.push(pg);
+    }
+    const errList = Array.isArray(sess.ayahErrors) && sess.ayahErrors.length > 0
+      ? sess.ayahErrors
+      : Object.entries(sess.markedAyahs || {}).map(([key, type]) => {
+          const [sStr, aStr] = String(key).split(':');
+          return { key, surahNum: Number(sStr) || sess.surahNum, ayahNum: Number(aStr) || 1, page: activePage, type };
+        });
+    const canClear = st ? canEditStudentProgress(state, ui.authUser, st.id) : false;
+
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 780px;">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">📖 ${escapeHtml(t(ui.lang, 'sessionMushafModalTitle'))}</h3>
+              <div class="muted" style="font-size: 12px; margin-top: 2px;">
+                ${st ? escapeHtml(getStudentName(st)) : ''} · ${escapeHtml(getSurahName(sess.surahNum))} · ص ${sess.startPage}${sess.endPage > sess.startPage ? `–${sess.endPage}` : ''} · ${escapeHtml(formatDate(sess.date, ui.lang))}
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'close'))}</button>
+          </div>
+          ${
+            pageSpan.length > 1
+              ? `<div class="row-wrap" style="margin-bottom: 10px; gap: 5px;">
+                   ${pageSpan.map((pg) => `<button type="button" class="btn btn-sm ${pg === activePage ? 'btn-primary' : ''}" data-mushaf-nav="${pg}" data-nav-surface="modal">ص ${pg}</button>`).join('')}
+                 </div>`
+              : ''
+          }
+          ${
+            errList.length > 0
+              ? `<div class="card-flat" style="margin-bottom: 12px; padding: 10px 12px;">
+                   <div style="font-weight: 700; font-size: 12.5px; margin-bottom: 6px;">${escapeHtml(t(ui.lang, 'ayahErrorsSavedLabel'))} (${errList.length})</div>
+                   <div class="row-wrap" style="gap: 6px;">
+                     ${errList
+                       .map((err) => {
+                         const stillActiveOnStudent = st?.mushafMistakes?.[String(err.page || activePage)]?.[err.key];
+                         return `<span class="badge badge-needsReview" style="gap: 6px;">
+                           <button type="button" class="btn btn-sm" style="padding:1px 6px; font-size:11px;" data-mushaf-nav="${err.page || activePage}" data-nav-surface="modal">${escapeHtml(getSurahName(err.surahNum))} : ${err.ayahNum}</button>
+                           <span>${escapeHtml(t(ui.lang, `mistakes.${err.type}`))}</span>
+                           ${canClear && stillActiveOnStudent ? `<button type="button" class="btn btn-sm" style="padding:1px 6px; font-size:11px;" data-clear-student-mistake="${st.id}" data-page="${err.page || activePage}" data-ayah-key="${err.key}">${escapeHtml(t(ui.lang, 'clearMistakeBtn'))}</button>` : ''}
+                         </span>`;
+                       })
+                       .join('')}
+                   </div>
+                 </div>`
+              : ''
+          }
+          ${renderMushafPageBlock(activePage, {
+            surface: 'modal',
+            highlightSessionMap: sess.markedAyahs || {},
+            studentMistakesMap: st?.mushafMistakes || null,
+            interactivePlay: true,
+            disablePlayHighlight: false,
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  if (m.type === 'dbBackup') {
+    const bak = state.backupSettings || {};
+    const gh = loadGithubDbConfig();
+    const snaps = ui.backupModalSnapshots || [];
+    const logs = state.backupLogs || [];
+    const fsSupported = isFileSystemAccessSupported();
+    const usageMb = ui.storageStatus.usage ? (ui.storageStatus.usage / (1024 * 1024)).toFixed(2) : '0.00';
+
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 720px;">
+          <div class="card-header">
+            <h3 class="card-title">💾 ${escapeHtml(t(ui.lang, 'dbBackupModalTitle'))}</h3>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'close'))}</button>
+          </div>
+
+          <div class="stack-md">
+            <!-- 1. Browser Persistent Storage (IndexedDB v2) -->
+            <div class="card-flat">
+              <div class="row-between" style="flex-wrap:wrap; gap:8px;">
+                <div>
+                  <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'permanentStorageTitle'))}</strong>
+                  <div class="muted" style="font-size: 12px; margin-top: 2px;">
+                    v${state.version || 6} · rev ${state.revision || 1} · ${usageMb} MB · ${escapeHtml((state.updatedAt || '').replace('T', ' ').slice(0, 19))}
+                  </div>
+                </div>
+                <div class="row-wrap">
+                  <span class="badge ${ui.storageStatus.persisted ? 'badge-excellent' : 'badge-good'}">
+                    ${escapeHtml(ui.storageStatus.persisted ? t(ui.lang, 'storagePersistedYes') : t(ui.lang, 'storagePersistedNo'))}
+                  </span>
+                  ${!ui.storageStatus.persisted ? `<button type="button" class="btn btn-primary btn-sm" id="request-persist-storage-btn">${escapeHtml(t(ui.lang, 'enablePersistStorageBtn'))}</button>` : ''}
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Linked Permanent Local File + JSON Restore -->
+            <div class="card-flat">
+              <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'linkedFileTitle'))}</strong>
+              <p class="muted" style="margin: 3px 0 8px; font-size: 12px;">${escapeHtml(t(ui.lang, 'linkedFileHint'))}</p>
+              <div class="muted" style="font-size: 12px; margin-bottom: 8px;">
+                ${
+                  ui.linkedFileName
+                    ? `<span class="badge badge-excellent">${escapeHtml(t(ui.lang, 'linkedFileActive'))} ${escapeHtml(ui.linkedFileName)}</span>`
+                    : escapeHtml(t(ui.lang, 'noLinkedFile'))
+                }
+              </div>
+              <div class="row-wrap" style="gap: 6px;">
+                ${
+                  fsSupported
+                    ? `<button type="button" class="btn btn-primary btn-sm" id="link-new-db-file-btn">${escapeHtml(t(ui.lang, 'linkNewDbFileBtn'))}</button>
+                       <button type="button" class="btn btn-sm" id="open-linked-db-file-btn">${escapeHtml(t(ui.lang, 'openLinkedDbFileBtn'))}</button>
+                       ${ui.linkedFileNeedsPermission ? `<button type="button" class="btn btn-gold btn-sm" id="regrant-file-perm-btn">🔓 Permission</button>` : ''}
+                       ${ui.linkedFileHandle ? `<button type="button" class="btn btn-sm" id="unlink-db-file-btn" style="color:var(--danger);">${escapeHtml(t(ui.lang, 'unlinkDbFileBtn'))}</button>` : ''}`
+                    : ''
+                }
+                <input type="file" id="import-db-json-input" accept=".json" style="display:none;" />
+                <button type="button" class="btn btn-gold btn-sm" id="import-db-json-file-btn">${escapeHtml(t(ui.lang, 'openLinkedDbFileBtn'))} (JSON)</button>
+                <button type="button" class="btn btn-sm" id="download-daily-backup-now-btn">${escapeHtml(t(ui.lang, 'downloadBackupJsonBtn'))}</button>
+              </div>
+            </div>
+
+            <!-- 3. Automated End-of-Day Email Backup -->
+            <form class="card-flat stack-sm" id="backup-settings-form">
+              <div class="row-between" style="flex-wrap:wrap; gap:6px;">
+                <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'dailyEmailBackupTitle'))}</strong>
+                ${bak.lastBackupSentAt ? `<span class="badge badge-good">${escapeHtml(bak.lastBackupDate || '')} (${escapeHtml(bak.lastBackupStatus || 'sent')})</span>` : ''}
+              </div>
+              <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                <input type="checkbox" id="bak-auto-eod" ${bak.autoEodEnabled !== false ? 'checked' : ''} />
+                <span>${escapeHtml(t(ui.lang, 'autoEodEnabledLabel'))}</span>
+              </label>
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="bak-eod-time">${escapeHtml(t(ui.lang, 'eodTimeLabel'))}</label>
+                  <input id="bak-eod-time" type="time" class="input" dir="ltr" value="${escapeHtml(bak.eodTime || '21:00')}" />
+                </div>
+                <div class="form-field">
+                  <label for="bak-email">${escapeHtml(t(ui.lang, 'backupRecipientEmailLabel'))}</label>
+                  <input id="bak-email" type="email" class="input" dir="ltr" placeholder="supervisor@example.com" value="${escapeHtml(bak.recipientEmail || '')}" />
+                </div>
+                <div class="form-field full">
+                  <label for="bak-method">${escapeHtml(t(ui.lang, 'deliveryMethodLabel'))}</label>
+                  <select id="bak-method" class="select">
+                    <option value="mailto" ${(bak.deliveryMethod || 'mailto') === 'mailto' ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'deliveryMailto'))}</option>
+                    <option value="webhook" ${bak.deliveryMethod === 'webhook' ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'deliveryWebhook'))}</option>
+                    <option value="emailjs" ${bak.deliveryMethod === 'emailjs' ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'deliveryEmailjs'))}</option>
+                  </select>
+                </div>
+                <div class="form-field full">
+                  <label for="bak-webhook-url">${escapeHtml(t(ui.lang, 'webhookUrlLabel'))}</label>
+                  <input id="bak-webhook-url" type="url" class="input" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" value="${escapeHtml(bak.webhookUrl || '')}" />
+                </div>
+                <div class="form-field">
+                  <label for="bak-emailjs-service">EmailJS Service ID</label>
+                  <input id="bak-emailjs-service" class="input" dir="ltr" value="${escapeHtml(bak.emailJsServiceId || '')}" />
+                </div>
+                <div class="form-field">
+                  <label for="bak-emailjs-template">EmailJS Template / Public Key</label>
+                  <div class="row-wrap" style="gap: 4px;">
+                    <input id="bak-emailjs-template" class="input" dir="ltr" placeholder="template_id" value="${escapeHtml(bak.emailJsTemplateId || '')}" style="flex:1; min-width:90px;" />
+                    <input id="bak-emailjs-key" class="input" dir="ltr" placeholder="public_key" value="${escapeHtml(bak.emailJsPublicKey || '')}" style="flex:1; min-width:90px;" />
+                  </div>
+                </div>
+              </div>
+              <div class="row-wrap" style="justify-content: flex-end; gap: 8px;">
+                <button type="button" class="btn btn-gold btn-sm" id="send-daily-backup-now-btn">${escapeHtml(t(ui.lang, 'sendBackupNowBtn'))}</button>
+                <button type="submit" class="btn btn-primary btn-sm" id="save-backup-settings-btn">${escapeHtml(t(ui.lang, 'saveBtn'))}</button>
+              </div>
+            </form>
+
+            <!-- 4. GitHub Repository DB Auto-Commit -->
+            <form class="card-flat stack-sm" id="github-db-form">
+              <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'githubDbTitle'))}</strong>
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="gh-db-owner">GitHub Owner</label>
+                  <input id="gh-db-owner" class="input" dir="ltr" value="${escapeHtml(gh.owner || '')}" />
+                </div>
+                <div class="form-field">
+                  <label for="gh-db-repo">Repository</label>
+                  <input id="gh-db-repo" class="input" dir="ltr" value="${escapeHtml(gh.repo || '')}" />
+                </div>
+                <div class="form-field">
+                  <label for="gh-db-branch">${escapeHtml(t(ui.lang, 'githubBranchLabel'))}</label>
+                  <div class="row-wrap" style="gap: 4px;">
+                    <input id="gh-db-branch" class="input" dir="ltr" value="${escapeHtml(gh.branch || 'main')}" style="width: 90px;" />
+                    <input id="gh-db-path" class="input" dir="ltr" value="${escapeHtml(gh.path || 'data/itqan-db.json')}" style="flex:1; min-width:120px;" />
+                  </div>
+                </div>
+                <div class="form-field">
+                  <label for="gh-db-token">${escapeHtml(t(ui.lang, 'githubTokenLabel'))}</label>
+                  <input id="gh-db-token" type="password" class="input" dir="ltr" placeholder="github_pat_..." value="${escapeHtml(gh.token || '')}" />
+                </div>
+              </div>
+              <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; cursor:pointer;">
+                <input type="checkbox" id="gh-db-auto-push" ${gh.autoPush ? 'checked' : ''} />
+                <span>${escapeHtml(t(ui.lang, 'githubAutoPushLabel'))}</span>
+              </label>
+              <div class="row-wrap" style="justify-content: flex-end; gap: 6px;">
+                <button type="button" class="btn btn-sm" id="github-pull-now-btn">${escapeHtml(t(ui.lang, 'githubPullNowBtn'))}</button>
+                <button type="button" class="btn btn-sm" id="github-push-now-btn">${escapeHtml(t(ui.lang, 'githubPushNowBtn'))}</button>
+                <button type="submit" class="btn btn-primary btn-sm">${escapeHtml(t(ui.lang, 'saveBtn'))}</button>
+              </div>
+            </form>
+
+            <!-- 5. Rolling 14-Day IndexedDB Snapshots -->
+            <div class="card-flat">
+              <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'rollingSnapshotsTitle'))} (${snaps.length})</strong>
+              <div class="stack-sm" style="margin-top: 8px; max-height: 180px; overflow-y: auto;">
+                ${
+                  snaps.length === 0
+                    ? `<div class="muted" style="font-size: 12px;">—</div>`
+                    : snaps
+                        .map(
+                          (sn) => `
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 8px; border:1px solid var(--border); border-radius:8px; background:var(--surface);">
+                          <div style="font-size: 12px;">
+                            <strong>${escapeHtml(sn.date)}</strong> · rev ${sn.revision} · ${sn.studentsCount} ${escapeHtml(t(ui.lang, 'studentsCountUnit'))} · ${sn.sessionsCount} ${escapeHtml(t(ui.lang, 'sessionsLogged'))}
+                          </div>
+                          <button type="button" class="btn btn-gold btn-sm" data-restore-snapshot="${escapeHtml(sn.date)}">${escapeHtml(t(ui.lang, 'restoreSnapshotBtn'))}</button>
+                        </div>
+                      `
+                        )
+                        .join('')
+                }
+              </div>
+            </div>
+
+            <!-- 6. Dispatch Logs & GitHub Actions Cron YAML -->
+            <div class="card-flat">
+              <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'backupLogTitle'))} (${logs.length})</strong>
+              ${
+                logs.length > 0
+                  ? `<div class="stack-sm" style="margin-top: 6px; max-height: 120px; overflow-y: auto;">
+                       ${logs.slice(0, 8).map((l) => `<div class="muted" style="font-size:11.5px;">${escapeHtml(l.date)} · ${escapeHtml(l.method)} · ${escapeHtml(l.recipientEmail)} · <strong>${escapeHtml(l.status)}</strong></div>`).join('')}
+                     </div>`
+                  : `<div class="muted" style="font-size: 12px; margin-top: 4px;">—</div>`
+              }
+              <details style="margin-top: 8px;">
+                <summary style="cursor: pointer; font-size: 12px; font-weight: 700; color: var(--primary);">${escapeHtml(t(ui.lang, 'githubActionsCronHint'))}</summary>
+                <div style="margin-top: 6px;">
+                  <button type="button" class="btn btn-sm" id="copy-backup-workflow-btn" style="margin-bottom: 6px;">📋 Copy Workflow YAML</button>
+                  <textarea id="gh-workflow-yaml-box" class="input" rows="5" readonly dir="ltr" style="font-family: monospace; font-size: 11px;">${escapeHtml(GITHUB_BACKUP_WORKFLOW_YAML)}</textarea>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   return '';
 }
 
@@ -2835,20 +3641,7 @@ function exportFullExcel() {
 }
 
 function exportFullBackupJson() {
-  const json = JSON.stringify({
-    exportedAt: new Date().toISOString(),
-    version: state.version || 5,
-    supervisor: state.supervisor,
-    supervisors: state.supervisors || [],
-    teachers: state.teachers || [],
-    circles: state.circles || [],
-    students: state.students || [],
-    sessions: state.sessions || [],
-    exams: state.exams || [],
-    requests: state.requests || [],
-    attendance: state.attendance || [],
-    archivedStudents: state.archivedStudents || [],
-  }, null, 2);
+  const json = serializeDatabaseJson(state);
   const bytes = new TextEncoder().encode(json);
   triggerDownload(new Blob([bytes], { type: 'application/json;charset=utf-8;' }), `itqan-full-backup-${todayIso()}.json`, { bytes, rawText: json });
 }
@@ -2964,9 +3757,19 @@ function bindEvents() {
     btn.addEventListener('click', () => { ui.role = btn.dataset.role; ui.mobileMenuOpen = false; render(); });
   });
 
-  // Mushaf controls
-  document.getElementById('mushaf-surah-jump')?.addEventListener('change', (e) => { ui.mushafPage = Number(e.target.value) || 1; render(); });
-  document.getElementById('mushaf-juz-jump')?.addEventListener('change', (e) => { ui.mushafPage = Number(e.target.value) || 1; render(); });
+  // Mushaf controls & Synchronized Ayah Playback
+  document.getElementById('mushaf-surah-jump')?.addEventListener('change', (e) => {
+    ui.mushafPage = Number(e.target.value) || 1;
+    ui.syncedAyahPlayMode = false;
+    ui.activePlayingAyah = null;
+    render();
+  });
+  document.getElementById('mushaf-juz-jump')?.addEventListener('change', (e) => {
+    ui.mushafPage = Number(e.target.value) || 1;
+    ui.syncedAyahPlayMode = false;
+    ui.activePlayingAyah = null;
+    render();
+  });
   document.getElementById('mushaf-page-input')?.addEventListener('change', (e) => { ui.mushafPage = Math.max(1, Math.min(604, Number(e.target.value) || 1)); render(); });
   document.getElementById('mushaf-font-dec')?.addEventListener('click', () => { ui.mushafFontSize = Math.max(16, ui.mushafFontSize - 2); render(); });
   document.getElementById('mushaf-font-inc')?.addEventListener('click', () => { ui.mushafFontSize = Math.min(38, ui.mushafFontSize + 2); render(); });
@@ -2974,7 +3777,13 @@ function bindEvents() {
   document.querySelectorAll('[data-mushaf-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const p = Math.max(1, Math.min(604, Number(btn.dataset.mushafNav) || 1));
-      if (ui.role === 'teacher' && ui.showLoggerMushaf) {
+      const surface = btn.dataset.navSurface || '';
+      if (surface === 'modal' && ui.modal?.type === 'sessionMushaf') {
+        ui.modal.page = p;
+      } else if (surface === 'student' || (ui.role === 'student' && !surface)) {
+        ui.studentMushafPage = p;
+        ui.studentAudioSurah = getSurahForPage(p);
+      } else if (surface === 'logger' || (ui.role === 'teacher' && ui.showLoggerMushaf && !surface)) {
         ui.logger.startPage = p;
         if (ui.logger.endPage < p) ui.logger.endPage = p;
       } else {
@@ -2988,7 +3797,39 @@ function bindEvents() {
     btn.addEventListener('click', () => {
       ui.mushafPage = Number(btn.dataset.openMushafPage) || 1;
       ui.modalJuzNum = null;
+      ui.modal = null;
       ui.role = 'mushaf';
+      render();
+    });
+  });
+
+  document.getElementById('open-logger-last-page-btn')?.addEventListener('click', (e) => {
+    const p = Math.max(1, Math.min(604, Number(e.currentTarget.dataset.openLoggerPage) || 1));
+    ui.showLoggerMushaf = true;
+    ui.logger.startPage = p;
+    if (ui.logger.endPage < p) ui.logger.endPage = p;
+    render();
+  });
+
+  document.querySelectorAll('[data-open-session-mushaf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sess = (state.sessions || []).find((s) => s.id === btn.dataset.openSessionMushaf);
+      if (!sess) return;
+      ui.modal = { type: 'sessionMushaf', sessionId: sess.id, page: Number(sess.startPage) || 1 };
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-clear-student-mistake]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const studentId = btn.dataset.clearStudentMistake;
+      if (!canEditStudentProgress(state, ui.authUser, studentId)) {
+        showToast(t(ui.lang, 'differentCircleBlockedToast'));
+        return;
+      }
+      clearStudentMushafMistake(state, studentId, btn.dataset.page, btn.dataset.ayahKey);
+      await saveState(state);
+      showToast(t(ui.lang, 'mistakeClearedToast'));
       render();
     });
   });
@@ -3000,22 +3841,57 @@ function bindEvents() {
     render();
   });
 
+  document.querySelectorAll('[data-mushaf-click-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => { ui.mushafClickMode = btn.dataset.mushafClickMode; render(); });
+  });
+  document.querySelectorAll('[data-logger-click-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => { ui.loggerMushafClickMode = btn.dataset.loggerClickMode; render(); });
+  });
+
   document.querySelectorAll('[data-brush]').forEach((btn) => {
     btn.addEventListener('click', () => { ui.activeMistakeBrush = btn.dataset.brush; render(); });
+  });
+
+  document.getElementById('clear-marked-ayahs-btn')?.addEventListener('click', () => {
+    ui.markedAyahs = {};
+    ui.logger.mistakes = { memoryGap: 0, linkage: 0, tajweed: 0, selfCorrection: 0 };
+    render();
   });
 
   document.querySelectorAll('[data-mark-ayah]').forEach((el) => {
     el.addEventListener('click', () => {
       const key = el.dataset.markAyah;
       const brush = ui.activeMistakeBrush;
-      ui.markedAyahs[key] = brush;
-      ui.logger.mistakes[brush] = (ui.logger.mistakes[brush] || 0) + 1;
-      showToast(t(ui.lang, 'mushafMarkedToast', {
-        type: t(ui.lang, `mistakes.${brush}`),
-        surah: getSurahName(el.dataset.surahNum),
-        ayah: el.dataset.ayahNum,
-      }));
+      const prev = ui.markedAyahs[key];
+      if (prev) {
+        ui.logger.mistakes[prev] = Math.max(0, (ui.logger.mistakes[prev] || 0) - 1);
+      }
+      if (brush === 'clear' || prev === brush) {
+        delete ui.markedAyahs[key];
+      } else {
+        ui.markedAyahs[key] = brush;
+        ui.logger.mistakes[brush] = (ui.logger.mistakes[brush] || 0) + 1;
+        showToast(t(ui.lang, 'mushafMarkedToast', {
+          type: t(ui.lang, `mistakes.${brush}`),
+          surah: getSurahName(el.dataset.surahNum),
+          ayah: el.dataset.ayahNum,
+        }));
+      }
       render();
+    });
+  });
+
+  document.querySelectorAll('[data-play-ayah]').forEach((el) => {
+    el.addEventListener('click', () => {
+      playSyncedAyah(
+        {
+          surahNum: Number(el.dataset.surahNum),
+          ayahNum: Number(el.dataset.ayahNum),
+          page: Number(el.dataset.pageNum) || getActiveListeningPage(1),
+          key: el.dataset.playAyah,
+        },
+        { autoplay: true }
+      );
     });
   });
 
@@ -3046,7 +3922,22 @@ function bindEvents() {
     }
   });
 
-  // Quran Audio Player & Local Folder Linking
+  // Quran Audio Player, Synchronized Ayah Playback & Local Folder Linking
+  document.getElementById('play-synced-ayah-btn')?.addEventListener('click', () => {
+    const audioEl = document.getElementById('quran-audio-player');
+    if (ui.syncedAyahPlayMode && ui.activePlayingAyah && audioEl && !audioEl.paused) {
+      audioEl.pause();
+      return;
+    }
+    playSyncedAyah(ui.activePlayingAyah || null, { autoplay: true });
+  });
+  document.querySelectorAll('[data-step-ayah]').forEach((btn) => {
+    btn.addEventListener('click', () => stepSyncedAyah(Number(btn.dataset.stepAyah) || 1));
+  });
+  document.getElementById('audio-auto-page-turn')?.addEventListener('change', (e) => {
+    ui.autoPageTurn = e.target.checked;
+  });
+
   const audioEl = document.getElementById('quran-audio-player');
   if (audioEl) {
     try { audioEl.playbackRate = Number(ui.audioSpeed) || 1; } catch {}
@@ -3058,7 +3949,30 @@ function bindEvents() {
         audioEl.load();
       }
     });
-    if (ui.autoPlayNextAudio) {
+    audioEl.addEventListener('ended', () => {
+      if (!ui.syncedAyahPlayMode) return;
+      if (ui.audioLoop) {
+        audioEl.currentTime = 0;
+        audioEl.play().catch(() => {});
+      } else {
+        stepSyncedAyah(1);
+      }
+    });
+    audioEl.addEventListener('timeupdate', () => {
+      if (ui.syncedAyahPlayMode || !ui.mushaf || !audioEl.duration || audioEl.duration <= 0) return;
+      const ratio = audioEl.currentTime / audioEl.duration;
+      const surahNum = Number(audioEl.dataset.surahNum) || getSurahForPage(getActiveListeningPage(1));
+      const est = estimateAyahAtProgress(ui.mushaf, surahNum, ratio);
+      if (est && est.key !== ui.activePlayingAyah?.key) {
+        highlightAyahInDom(est);
+      }
+    });
+    if (ui.pendingAyahAudioPlay) {
+      const pending = ui.pendingAyahAudioPlay;
+      ui.pendingAyahAudioPlay = null;
+      highlightAyahInDom(pending);
+      if (pending.autoplay) audioEl.play().catch(() => {});
+    } else if (ui.autoPlayNextAudio) {
       ui.autoPlayNextAudio = false;
       audioEl.play().catch(() => {});
     }
@@ -3083,7 +3997,11 @@ function bindEvents() {
   document.getElementById('audio-folder-input')?.addEventListener('change', handleAudioPick);
   document.getElementById('audio-files-input')?.addEventListener('change', handleAudioPick);
   document.getElementById('audio-surah-select')?.addEventListener('change', (e) => {
-    ui.studentAudioSurah = Number(e.target.value) || 1;
+    const s = getSurah(e.target.value);
+    ui.studentAudioSurah = s.num;
+    ui.studentMushafPage = s.startPage;
+    ui.syncedAyahPlayMode = false;
+    ui.activePlayingAyah = null;
     ui.autoPlayNextAudio = true;
     render();
   });
@@ -3096,12 +4014,16 @@ function bindEvents() {
   document.getElementById('audio-loop-checkbox')?.addEventListener('change', (e) => {
     ui.audioLoop = e.target.checked;
     const a = document.getElementById('quran-audio-player');
-    if (a) a.loop = ui.audioLoop;
+    if (a && !ui.syncedAyahPlayMode) a.loop = ui.audioLoop;
   });
   document.querySelectorAll('[data-play-student-surah]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      ui.studentAudioSurah = Number(btn.dataset.playStudentSurah) || 1;
+      const s = getSurah(btn.dataset.playStudentSurah);
+      ui.studentAudioSurah = s.num;
+      ui.studentMushafPage = s.startPage;
       ui.modalJuzNum = null;
+      ui.syncedAyahPlayMode = false;
+      ui.activePlayingAyah = null;
       ui.autoPlayNextAudio = true;
       render();
     });
@@ -3109,8 +4031,11 @@ function bindEvents() {
   document.querySelectorAll('[data-audio-surah]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const s = getSurah(btn.dataset.audioSurah);
+      ui.syncedAyahPlayMode = false;
+      ui.activePlayingAyah = null;
       if (ui.role === 'student') {
         ui.studentAudioSurah = s.num;
+        ui.studentMushafPage = s.startPage;
         ui.autoPlayNextAudio = true;
       } else if (ui.role === 'teacher' && ui.showLoggerMushaf) {
         ui.logger.surahNum = s.num;
@@ -3225,8 +4150,7 @@ function bindEvents() {
 
   // Recitation Logger
   document.getElementById('log-student')?.addEventListener('change', (e) => {
-    ui.logger.studentId = e.target.value;
-    ui.logger.markJuzComplete = false;
+    selectStudentForLogger(e.target.value, true);
     render();
   });
   document.getElementById('log-type')?.addEventListener('change', (e) => { ui.logger.type = e.target.value; render(); });
@@ -3270,11 +4194,43 @@ function bindEvents() {
     const targetCircle = targetSt ? getCircle(targetSt.circleId) : null;
     const subTeacher = targetCircle && targetSt ? getSubgroupTeacher(targetCircle, targetSt.stage || 'primary') : null;
     const isSub = ui.authUser?.role === 'teacher' && subTeacher && subTeacher.id !== ui.authUser.id;
+    const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const sessionDate = todayIso();
+
+    const ayahPages = {};
+    if (ui.mushaf && ui.markedAyahs && Object.keys(ui.markedAyahs).length > 0) {
+      const markedKeys = new Set(Object.keys(ui.markedAyahs));
+      for (let pg = startPageVal; pg <= endPageVal; pg++) {
+        getPageAyahs(ui.mushaf, pg).forEach(([sN, aN]) => {
+          const k = `${sN}:${aN}`;
+          if (markedKeys.has(k)) ayahPages[k] = pg;
+        });
+      }
+      if (Object.keys(ayahPages).length < markedKeys.size && ui.mushaf.pages) {
+        Object.entries(ui.mushaf.pages).forEach(([pgStr, rows]) => {
+          (rows || []).forEach(([sN, aN]) => {
+            const k = `${sN}:${aN}`;
+            if (markedKeys.has(k) && !ayahPages[k]) ayahPages[k] = Number(pgStr);
+          });
+        });
+      }
+    }
+
+    const ayahErrors = recordStudentMushafMistakes(state, targetStudentId, {
+      surahNum: surahVal,
+      page: endPageVal,
+      startPage: startPageVal,
+      endPage: endPageVal,
+      date: sessionDate,
+      sessionId,
+      markedAyahs: ui.markedAyahs || {},
+      ayahPages,
+    });
 
     const newSession = {
-      id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: sessionId,
       studentId: targetStudentId,
-      date: todayIso(),
+      date: sessionDate,
       type: typeVal,
       surahNum: surahVal,
       startPage: startPageVal,
@@ -3282,6 +4238,8 @@ function bindEvents() {
       pagesRecited: pagesVal,
       juz: pageToJuz(startPageVal),
       mistakes: { ...ui.logger.mistakes },
+      markedAyahs: { ...(ui.markedAyahs || {}) },
+      ayahErrors,
       notes: notesVal,
       recordedById: ui.authUser?.id || '',
       recordedByName: ui.lang === 'ar' ? ui.authUser?.nameAr || '' : ui.authUser?.nameEn || '',
@@ -3453,11 +4411,26 @@ function bindEvents() {
   document.querySelectorAll('[data-restore-archive]').forEach((btn) => btn.addEventListener('click', async () => { restoreArchivedStudent(state, btn.dataset.restoreArchive); await saveState(state); ui.modal = null; showToast(t(ui.lang, 'studentRestoredToast')); render(); }));
   document.querySelectorAll('[data-purge-archive]').forEach((btn) => btn.addEventListener('click', () => { const arch = (state.archivedStudents || []).find((a) => a.archiveId === btn.dataset.purgeArchive); if (arch) { ui.modal = { type: 'confirmDelete', entity: 'purgeArchive', id: arch.archiveId, name: ui.lang === 'ar' ? arch.student.nameAr : arch.student.nameEn }; render(); } }));
 
-  document.querySelectorAll('[data-goto-student]').forEach((btn) => btn.addEventListener('click', () => { ui.selectedStudentId = btn.dataset.gotoStudent; ui.role = 'student'; render(); }));
+  document.querySelectorAll('[data-goto-student]').forEach((btn) => btn.addEventListener('click', () => {
+    ui.selectedStudentId = btn.dataset.gotoStudent;
+    ui.studentMushafPage = 0;
+    ui.studentAudioSurah = null;
+    ui.syncedAyahPlayMode = false;
+    ui.activePlayingAyah = null;
+    ui.role = 'student';
+    render();
+  }));
   document.querySelectorAll('[data-goto-parent]').forEach((btn) => btn.addEventListener('click', () => { ui.parentStudentId = btn.dataset.gotoParent; ui.role = 'parent'; render(); }));
 
   // Student & Parent
-  document.getElementById('student-view-select')?.addEventListener('change', (e) => { ui.selectedStudentId = e.target.value; ui.studentAudioSurah = null; render(); });
+  document.getElementById('student-view-select')?.addEventListener('change', (e) => {
+    ui.selectedStudentId = e.target.value;
+    ui.studentMushafPage = 0;
+    ui.studentAudioSurah = null;
+    ui.syncedAyahPlayMode = false;
+    ui.activePlayingAyah = null;
+    render();
+  });
   document.querySelectorAll('[data-open-juz]').forEach((btn) => btn.addEventListener('click', () => { ui.modalJuzNum = Number(btn.dataset.openJuz); render(); }));
   document.getElementById('parent-student-select')?.addEventListener('change', (e) => { ui.parentStudentId = e.target.value; render(); });
   document.getElementById('copy-parent-link-btn')?.addEventListener('click', async () => {
@@ -3691,6 +4664,181 @@ function bindEvents() {
     ui.modal = null; render();
   });
   document.getElementById('open-cloud-sync-btn')?.addEventListener('click', () => { ui.modal = { type: 'cloudSync' }; render(); });
+  const openBackupModal = async () => {
+    try { ui.storageStatus = await requestPersistentStorage(); } catch {}
+    try { ui.backupModalSnapshots = await listDailySnapshots(); } catch { ui.backupModalSnapshots = []; }
+    ui.modal = { type: 'dbBackup' };
+    render();
+  };
+  document.getElementById('open-db-backup-btn')?.addEventListener('click', openBackupModal);
+  document.getElementById('sup-open-db-backup-btn')?.addEventListener('click', openBackupModal);
+  document.getElementById('banner-open-backup-modal-btn')?.addEventListener('click', openBackupModal);
+  document.getElementById('banner-send-backup-now-btn')?.addEventListener('click', () => performDailyBackupSend(state, { silent: false }));
+  document.getElementById('banner-dismiss-backup-btn')?.addEventListener('click', () => {
+    ui.eodBannerDismissedDate = todayIso();
+    render();
+  });
+
+  document.getElementById('request-persist-storage-btn')?.addEventListener('click', async () => {
+    ui.storageStatus = await requestPersistentStorage();
+    render();
+  });
+  document.getElementById('link-new-db-file-btn')?.addEventListener('click', async () => {
+    const res = await linkPermanentDatabaseFile(state);
+    if (res.ok && res.handle) {
+      ui.linkedFileHandle = res.handle;
+      ui.linkedFileName = res.fileName;
+      ui.linkedFileNeedsPermission = false;
+      await saveDbFileHandle(res.handle, res.fileName);
+      showToast(t(ui.lang, 'savedChangesToast'));
+      render();
+    } else if (res.reason !== 'aborted') {
+      showToast(res.reason || 'Error');
+    }
+  });
+  document.getElementById('open-linked-db-file-btn')?.addEventListener('click', async () => {
+    const res = await openPermanentDatabaseFile();
+    if (res.ok && res.state) {
+      state = normalizeState(res.state);
+      if (res.writable && res.handle) {
+        ui.linkedFileHandle = res.handle;
+        ui.linkedFileName = res.fileName;
+        ui.linkedFileNeedsPermission = false;
+        await saveDbFileHandle(res.handle, res.fileName);
+      }
+      await saveLocalState(state);
+      showToast(t(ui.lang, 'snapshotRestoredToast'));
+      render();
+    } else if (res.reason !== 'aborted') {
+      showToast(res.reason || 'Error');
+    }
+  });
+  document.getElementById('regrant-file-perm-btn')?.addEventListener('click', async () => {
+    if (!ui.linkedFileHandle) return;
+    const res = await writeToLinkedDatabaseFile(ui.linkedFileHandle, state, { requestPermission: true });
+    ui.linkedFileNeedsPermission = !res.ok;
+    if (res.ok) showToast(t(ui.lang, 'savedChangesToast'));
+    render();
+  });
+  document.getElementById('unlink-db-file-btn')?.addEventListener('click', async () => {
+    await clearDbFileHandle();
+    ui.linkedFileHandle = null;
+    ui.linkedFileName = '';
+    ui.linkedFileNeedsPermission = false;
+    render();
+  });
+  document.getElementById('import-db-json-file-btn')?.addEventListener('click', () => document.getElementById('import-db-json-input')?.click());
+  document.getElementById('import-db-json-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsedJson = JSON.parse(await file.text());
+      if (!parsedJson || !Array.isArray(parsedJson.students)) {
+        showToast(t(ui.lang, 'importNoMatchToast'));
+        return;
+      }
+      importWorkbookToState(state, { kind: 'json', data: parsedJson }, { replaceAll: true });
+      state = normalizeState(state);
+      await saveState(state);
+      ui.backupModalSnapshots = await listDailySnapshots();
+      showToast(t(ui.lang, 'snapshotRestoredToast'));
+      render();
+    } catch {
+      showToast(t(ui.lang, 'importErrorToast'));
+    } finally {
+      e.target.value = '';
+    }
+  });
+  document.getElementById('download-daily-backup-now-btn')?.addEventListener('click', () => {
+    downloadJsonBackupFile(state);
+  });
+
+  const readBackupSettingsFromForm = () => {
+    state.backupSettings = {
+      ...(state.backupSettings || {}),
+      autoEodEnabled: Boolean(document.getElementById('bak-auto-eod')?.checked),
+      eodTime: document.getElementById('bak-eod-time')?.value || '21:00',
+      recipientEmail: document.getElementById('bak-email')?.value?.trim() || '',
+      deliveryMethod: document.getElementById('bak-method')?.value || 'mailto',
+      webhookUrl: document.getElementById('bak-webhook-url')?.value?.trim() || '',
+      emailJsServiceId: document.getElementById('bak-emailjs-service')?.value?.trim() || '',
+      emailJsTemplateId: document.getElementById('bak-emailjs-template')?.value?.trim() || '',
+      emailJsPublicKey: document.getElementById('bak-emailjs-key')?.value?.trim() || '',
+    };
+  };
+  document.getElementById('backup-settings-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    readBackupSettingsFromForm();
+    await saveState(state);
+    showToast(t(ui.lang, 'savedChangesToast'));
+    render();
+  });
+  document.getElementById('send-daily-backup-now-btn')?.addEventListener('click', async () => {
+    readBackupSettingsFromForm();
+    await performDailyBackupSend(state, { silent: false });
+  });
+
+  const readGithubFormCfg = () => saveGithubDbConfig({
+    owner: document.getElementById('gh-db-owner')?.value?.trim() || '',
+    repo: document.getElementById('gh-db-repo')?.value?.trim() || '',
+    branch: document.getElementById('gh-db-branch')?.value?.trim() || 'main',
+    path: document.getElementById('gh-db-path')?.value?.trim() || 'data/itqan-db.json',
+    token: document.getElementById('gh-db-token')?.value?.trim() || '',
+    autoPush: Boolean(document.getElementById('gh-db-auto-push')?.checked),
+  });
+  document.getElementById('github-db-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    readGithubFormCfg();
+    showToast(t(ui.lang, 'savedChangesToast'));
+    render();
+  });
+  document.getElementById('github-pull-now-btn')?.addEventListener('click', async () => {
+    const cfg = readGithubFormCfg();
+    const res = await pullStateFromGithub(cfg);
+    if (res.ok && res.found && res.state) {
+      state = normalizeState(res.state);
+      await saveLocalState(state);
+      showToast(t(ui.lang, 'cloudRemoteUpdatedToast'));
+      render();
+    } else if (res.ok && !res.found) {
+      showToast(t(ui.lang, 'noLogs'));
+    } else {
+      showToast(`${t(ui.lang, 'cloudError')}: ${res.reason || ''}`);
+    }
+  });
+  document.getElementById('github-push-now-btn')?.addEventListener('click', async () => {
+    const cfg = readGithubFormCfg();
+    const res = await pushStateToGithub(cfg, state);
+    if (res.ok) {
+      state.backupSettings.lastGithubCommitAt = res.updatedAt;
+      await saveLocalState(state);
+      showToast(t(ui.lang, 'savedChangesToast'));
+      render();
+    } else {
+      showToast(`${t(ui.lang, 'cloudError')}: ${res.reason || ''}`);
+    }
+  });
+
+  document.querySelectorAll('[data-restore-snapshot]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const snap = await loadDailySnapshot(btn.dataset.restoreSnapshot);
+      if (snap?.state) {
+        state = normalizeState(snap.state);
+        await saveState(state);
+        ui.backupModalSnapshots = await listDailySnapshots();
+        ui.modal = null;
+        showToast(t(ui.lang, 'snapshotRestoredToast'));
+        render();
+      }
+    });
+  });
+  document.getElementById('copy-backup-workflow-btn')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(GITHUB_BACKUP_WORKFLOW_YAML); } catch {
+      const el = document.getElementById('gh-workflow-yaml-box'); if (el) { el.select(); document.execCommand('copy'); }
+    }
+    showToast(t(ui.lang, 'linkCopied'));
+  });
+
   document.getElementById('cloud-sync-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const cfg = {
@@ -3754,6 +4902,22 @@ async function init() {
   state = await loadState();
   checkUrlHashForParentCard();
 
+  requestPersistentStorage()
+    .then((st) => {
+      ui.storageStatus = st;
+    })
+    .catch(() => {});
+
+  loadDbFileHandle()
+    .then((rec) => {
+      if (rec?.handle) {
+        ui.linkedFileHandle = rec.handle;
+        ui.linkedFileName = rec.fileName || rec.handle.name || 'itqan-database.json';
+        updateDbSavedPill('saved');
+      }
+    })
+    .catch(() => {});
+
   window.addEventListener('hashchange', async () => {
     checkUrlHashForParentCard();
     await checkUrlHashForCloudSync();
@@ -3782,13 +4946,43 @@ async function init() {
       cloudSync.connect(savedCloud, state).then(() => render());
     }
   }
+
+  const ghCfg = loadGithubDbConfig();
+  if (ghCfg.autoPush && ghCfg.token && ghCfg.owner && ghCfg.repo && !isOffline()) {
+    pullStateFromGithub(ghCfg)
+      .then(async (res) => {
+        if (res.ok && res.found && res.state && res.updatedAt && (!state.updatedAt || res.updatedAt > state.updatedAt)) {
+          state = normalizeState(res.state);
+          await saveLocalState(state);
+          render();
+        }
+      })
+      .catch(() => {});
+  }
+
   // Load complete 604-page Quran in background so first paint is instant
   loadMushafData('./data/quran-pages.json')
     .then((m) => {
       ui.mushaf = m;
-      if (ui.role === 'mushaf' || ui.showLoggerMushaf) render();
+      if (ui.role === 'mushaf' || ui.role === 'student' || ui.showLoggerMushaf || ui.modal?.type === 'sessionMushaf') {
+        render();
+      }
     })
     .catch(() => {});
+
+  // Check end-of-day backup scheduler every 60 seconds
+  setInterval(async () => {
+    if (!state || !ui.authUser) return;
+    if (!isEndOfDayBackupDue(state)) return;
+    const method = state.backupSettings?.deliveryMethod || 'mailto';
+    if ((method === 'webhook' && state.backupSettings?.webhookUrl) || (method === 'emailjs' && state.backupSettings?.emailJsServiceId)) {
+      if (!isOffline()) {
+        await performDailyBackupSend(state, { silent: true });
+      }
+    } else if (ui.role === 'supervisor' && ui.eodBannerDismissedDate !== todayIso() && !document.getElementById('banner-send-backup-now-btn')) {
+      render();
+    }
+  }, 60000);
 }
 
 init();

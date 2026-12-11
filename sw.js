@@ -1,4 +1,4 @@
-const CACHE_NAME = 'itqan-halaqah-v6';
+const CACHE_NAME = 'itqan-halaqah-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const ASSETS = [
   './js/excel-io.js',
   './js/mushaf.js',
   './js/cloud-sync.js',
+  './js/backup.js',
   './js/app.js',
 ];
 

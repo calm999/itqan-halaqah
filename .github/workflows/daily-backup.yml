@@ -1,0 +1,33 @@
+name: Daily Itqan DB Email Backup
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # 21:00 Asia/Riyadh (UTC+3)
+  workflow_dispatch:
+
+jobs:
+  backup-and-email:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Send daily backup email & archive snapshot
+        env:
+          BACKUP_RECIPIENT_EMAIL: ${{ secrets.BACKUP_RECIPIENT_EMAIL }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SYNC_ROOM: ${{ secrets.SYNC_ROOM }}
+        run: python3 scripts/send_daily_backup.py
+      - name: Upload dated JSON snapshot artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itqan-daily-backup
+          path: backups/itqan-backup-*.json
+          retention-days: 30
