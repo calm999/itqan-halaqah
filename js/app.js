@@ -88,6 +88,7 @@ import {
   getAyahAudioSource,
   getSurahAyahList,
   estimateAyahAtProgress,
+  estimateProgressForAyah,
   getNextAyahInMushaf,
 } from './mushaf.js';
 import {
@@ -118,6 +119,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
+const APP_VERSION = 'v9';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -179,8 +181,11 @@ const ui = {
   audioSpeed: 1,
   studentAudioSurah: null,
   autoPlayNextAudio: false,
-  syncedAyahPlayMode: false,
+  syncedAyahPlayMode: true,
   activePlayingAyah: null, // { surahNum, ayahNum, page, key }
+  activePlayingSurah: null, // active surah number when audio is playing/paused
+  isAudioPlaying: false,
+  _preloadAudio: null,
   pendingAyahAudioPlay: null, // { surahNum, ayahNum, page, key, url, label, autoplay }
   autoPageTurn: true,
   // Permanent DB & Daily Email Backup state
@@ -704,7 +709,7 @@ function renderLoginScreen() {
           <div style="display:inline-grid; place-items:center; width:50px; height:50px; border-radius:14px; background: rgba(255,255,255,0.2); margin-bottom: 10px;">
             ${ICONS.book}
           </div>
-          <h1 style="margin:0; font-size:20px;">${escapeHtml(t(ui.lang, 'loginTitle'))}</h1>
+          <h1 style="margin:0; font-size:20px;">${escapeHtml(t(ui.lang, 'loginTitle'))} <span class="version-tag" style="color:#fef3c7;">[${APP_VERSION}]</span></h1>
           <p style="margin:6px 0 0; font-size:13px; opacity:0.92;">${escapeHtml(t(ui.lang, 'loginSubtitle'))}</p>
         </div>
 
@@ -794,7 +799,7 @@ function renderHeader() {
       <div class="brand">
         <div class="brand-mark">${ICONS.book}</div>
         <div style="min-width:0;">
-          <h1>${escapeHtml(t(ui.lang, 'appName'))}</h1>
+          <h1>${escapeHtml(t(ui.lang, 'appName'))} <span class="version-tag" id="app-version-badge">[${APP_VERSION}]</span></h1>
           <p>
             <strong style="color: var(--primary);">${escapeHtml(t(ui.lang, 'welcomeUser', { name: userName }))}</strong>
             <span class="badge level-badge-${ui.authUser.level || 1}" style="font-size:11px; padding:1px 7px;">${escapeHtml(roleLabel)}</span>${escapeHtml(extraScopeText)}
@@ -904,31 +909,169 @@ function getAyahIndicatorLabel(info) {
     : `🎵 ${surahText} — Ayah ${info.ayahNum} (Page ${info.page})`;
 }
 
-function highlightAyahInDom(info) {
+function updateInlinePlayButtonUi() {
+  const inlineBtn = document.getElementById('mushaf-inline-play-btn');
+  if (inlineBtn) {
+    inlineBtn.textContent = ui.isAudioPlaying ? t(ui.lang, 'pauseFollowBtn') : t(ui.lang, 'playFollowBtn');
+    inlineBtn.classList.toggle('btn-primary', !ui.isAudioPlaying);
+    inlineBtn.classList.toggle('btn-gold', ui.isAudioPlaying);
+  }
+  const activeSNum = Number(ui.activePlayingAyah?.surahNum || ui.activePlayingSurah || 0);
+  document.querySelectorAll('[data-play-surah-inline]').forEach((btn) => {
+    const sNum = Number(btn.dataset.playSurahInline);
+    const playingThis = ui.isAudioPlaying && activeSNum === sNum;
+    btn.textContent = playingThis ? '⏸' : t(ui.lang, 'playThisSurahBtn');
+  });
+}
+
+function highlightSurahInDom(surahNum) {
+  const sNum = Number(surahNum) || null;
+  ui.activePlayingSurah = sNum;
+  document.querySelectorAll('.mushaf-surah-section.surah-playing').forEach((el) => el.classList.remove('surah-playing'));
+  document.querySelectorAll('.mushaf-surah-banner.surah-playing, .mushaf-surah-continuation.surah-playing').forEach((el) => {
+    el.classList.remove('surah-playing');
+    const pill = el.querySelector('[data-surah-playing-pill]');
+    if (pill) pill.hidden = true;
+  });
+  if (sNum) {
+    document.querySelectorAll(`[data-surah-section="${sNum}"]`).forEach((el) => el.classList.add('surah-playing'));
+    document.querySelectorAll(`[data-surah-banner="${sNum}"]`).forEach((el) => {
+      el.classList.add('surah-playing');
+      const pill = el.querySelector('[data-surah-playing-pill]');
+      if (pill) pill.hidden = false;
+    });
+  }
+  updateInlinePlayButtonUi();
+}
+
+function highlightAyahInDom(info, { scroll = true } = {}) {
   ui.activePlayingAyah = info || null;
   document.querySelectorAll('.ayah-span.ayah-playing').forEach((el) => el.classList.remove('ayah-playing'));
   const indicator = document.getElementById('active-ayah-indicator-text');
   if (info?.key) {
+    highlightSurahInDom(info.surahNum);
     const matching = document.querySelectorAll(`.ayah-span[data-ayah-key="${info.key}"]`);
     matching.forEach((el) => el.classList.add('ayah-playing'));
-    if (matching[0] && typeof matching[0].scrollIntoView === 'function') {
+    if (scroll && matching[0] && typeof matching[0].scrollIntoView === 'function') {
       try { matching[0].scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
     }
     if (indicator) {
       indicator.textContent = `${t(ui.lang, 'syncPlayingLabel')}: ${getAyahIndicatorLabel(info)}`;
     }
-  } else if (indicator) {
-    indicator.textContent = t(ui.lang, 'approxSurahSyncNote');
+  } else {
+    highlightSurahInDom(ui.activePlayingSurah);
+    if (indicator) {
+      indicator.textContent = t(ui.lang, 'approxSurahSyncNote');
+    }
   }
 }
 
-function resolveDefaultAyahForContext(pageNum) {
+function preloadNextAyah(currentInfo) {
+  if (!ui.syncedAyahPlayMode || ui.audioReciter === 'local' || !ui.mushaf || !currentInfo) return;
+  try {
+    const next = getNextAyahInMushaf(ui.mushaf, currentInfo.page, currentInfo.key, 1);
+    const nextSrc = next ? getAyahAudioSource(next.surahNum, next.ayahNum, ui.audioReciter, true) : null;
+    if (nextSrc?.url && typeof Audio !== 'undefined') {
+      if (!ui._preloadAudio) ui._preloadAudio = new Audio();
+      ui._preloadAudio.preload = 'auto';
+      if (ui._preloadAudio.src !== nextSrc.url) {
+        ui._preloadAudio.src = nextSrc.url;
+        ui._preloadAudio.load();
+      }
+    }
+  } catch {}
+}
+
+function resolveDefaultAyahForContext(pageNum, preferredSurahNum = null) {
   if (!ui.mushaf) return null;
   const p = Math.max(1, Math.min(604, Number(pageNum) || getActiveListeningPage(1)));
   const pageAyahs = getPageAyahs(ui.mushaf, p);
   if (pageAyahs.length === 0) return null;
-  const [surahNum, ayahNum] = pageAyahs[0];
+  const pref = Number(preferredSurahNum) || 0;
+  const match = pref ? pageAyahs.find(([s]) => Number(s) === pref) : null;
+  const [surahNum, ayahNum] = match || pageAyahs[0];
   return { surahNum, ayahNum, page: p, key: `${surahNum}:${ayahNum}` };
+}
+
+function getMushafHostRenderOptions(surface) {
+  if (surface === 'student') {
+    const scoped = getScope();
+    const st = scoped.students.find((s) => s.id === ui.selectedStudentId) || scoped.students[0];
+    return {
+      interactiveMark: false,
+      interactivePlay: true,
+      studentMistakesMap: st?.mushafMistakes || null,
+      surface: 'student',
+    };
+  }
+  if (surface === 'logger') {
+    const st = state?.students?.find((s) => s.id === ui.logger.studentId);
+    return {
+      interactiveMark: ui.loggerMushafClickMode === 'mark',
+      interactivePlay: ui.loggerMushafClickMode === 'listen',
+      studentMistakesMap: st?.mushafMistakes || null,
+      surface: 'logger',
+    };
+  }
+  if (surface === 'modal' && ui.modal?.type === 'sessionMushaf') {
+    const sess = (state?.sessions || []).find((s) => s.id === ui.modal.sessionId);
+    const st = (state?.students || []).find((x) => x.id === sess?.studentId);
+    return {
+      surface: 'modal',
+      highlightSessionMap: sess?.markedAyahs || {},
+      studentMistakesMap: st?.mushafMistakes || null,
+      interactivePlay: true,
+      disablePlayHighlight: false,
+    };
+  }
+  const canMark = ui.authUser?.role === 'teacher' || ui.authUser?.role === 'supervisor';
+  const focusStudent = state?.students?.find((s) => s.id === (ui.logger.studentId || ui.selectedStudentId));
+  return {
+    interactiveMark: canMark && ui.mushafClickMode === 'mark',
+    interactivePlay: !canMark || ui.mushafClickMode === 'listen',
+    studentMistakesMap: focusStudent?.mushafMistakes || null,
+    surface: 'mushaf',
+  };
+}
+
+function updateMushafPageHostInPlace(newPage) {
+  const host = document.getElementById('mushaf-page-host');
+  if (!host) return false;
+  const p = Math.max(1, Math.min(604, Number(newPage) || 1));
+  const surface = host.dataset.surface || 'mushaf';
+
+  if (surface === 'student') {
+    ui.studentMushafPage = p;
+    ui.studentAudioSurah = getSurahForPage(p);
+  } else if (surface === 'logger') {
+    ui.logger.startPage = p;
+    if (ui.logger.endPage < p) ui.logger.endPage = p;
+  } else if (surface === 'modal' && ui.modal?.type === 'sessionMushaf') {
+    ui.modal.page = p;
+  } else {
+    ui.mushafPage = p;
+  }
+
+  host.dataset.page = String(p);
+  host.innerHTML = renderMushafPageBlock(p, getMushafHostRenderOptions(surface));
+
+  const pageInput = document.getElementById('mushaf-page-input');
+  if (pageInput && surface === 'mushaf') pageInput.value = String(p);
+  const surahJump = document.getElementById('mushaf-surah-jump');
+  if (surahJump && surface === 'mushaf') {
+    const sObj = SURAHS.find((s) => p >= s.startPage && p <= s.endPage);
+    if (sObj) surahJump.value = String(sObj.startPage);
+  }
+  const juzJump = document.getElementById('mushaf-juz-jump');
+  if (juzJump && surface === 'mushaf') {
+    const jObj = JUZ_LIST[pageToJuz(p) - 1];
+    if (jObj) juzJump.value = String(jObj.startPage);
+  }
+
+  if (typeof window.__bindMushafHostEvents === 'function') {
+    window.__bindMushafHostEvents(host);
+  }
+  return true;
 }
 
 function playSyncedAyah(target, { autoplay = true } = {}) {
@@ -945,25 +1088,7 @@ function playSyncedAyah(target, { autoplay = true } = {}) {
 
   ui.syncedAyahPlayMode = true;
   ui.activePlayingAyah = resolved;
-
-  let needsRender = false;
-  if (ui.autoPageTurn) {
-    if (ui.role === 'mushaf' && ui.mushafPage !== resolved.page) {
-      ui.mushafPage = resolved.page;
-      needsRender = true;
-    } else if (ui.role === 'student' && (ui.studentMushafPage !== resolved.page || ui.studentAudioSurah !== resolved.surahNum)) {
-      ui.studentMushafPage = resolved.page;
-      ui.studentAudioSurah = resolved.surahNum;
-      needsRender = true;
-    } else if (ui.role === 'teacher' && ui.showLoggerMushaf && ui.logger.startPage !== resolved.page) {
-      ui.logger.startPage = resolved.page;
-      if (ui.logger.endPage < resolved.page) ui.logger.endPage = resolved.page;
-      needsRender = true;
-    }
-  } else if (ui.role === 'student' && ui.studentAudioSurah !== resolved.surahNum) {
-    ui.studentAudioSurah = resolved.surahNum;
-    needsRender = true;
-  }
+  ui.activePlayingSurah = resolved.surahNum;
 
   const ayahSrc = getAyahAudioSource(resolved.surahNum, resolved.ayahNum, ui.audioReciter, true);
   const audioEl = document.getElementById('quran-audio-player');
@@ -977,17 +1102,29 @@ function playSyncedAyah(target, { autoplay = true } = {}) {
         }
       });
     }
+    if (ui.autoPageTurn && ui.modal.page !== resolved.page) {
+      updateMushafPageHostInPlace(resolved.page);
+    }
     if (ayahSrc?.url && ui._modalAudio.src !== ayahSrc.url) {
       ui._modalAudio.src = ayahSrc.url;
       ui._modalAudio.load();
     }
     try { ui._modalAudio.playbackRate = Number(ui.audioSpeed) || 1; } catch {}
+    ui.isAudioPlaying = Boolean(autoplay);
     highlightAyahInDom(resolved);
     if (autoplay) ui._modalAudio.play().catch(() => {});
     return;
   }
 
-  if (needsRender || !audioEl) {
+  const pageChanged = ui.autoPageTurn && resolved.page !== activePage;
+  let turnedInPlace = false;
+  if (pageChanged) {
+    turnedInPlace = updateMushafPageHostInPlace(resolved.page);
+  } else if (ui.role === 'student' && ui.studentAudioSurah !== resolved.surahNum) {
+    ui.studentAudioSurah = resolved.surahNum;
+  }
+
+  if (!audioEl || (pageChanged && !turnedInPlace)) {
     ui.pendingAyahAudioPlay = {
       ...resolved,
       url: ayahSrc?.url || '',
@@ -998,6 +1135,9 @@ function playSyncedAyah(target, { autoplay = true } = {}) {
     return;
   }
 
+  audioEl.dataset.surahNum = String(resolved.surahNum);
+  audioEl.dataset.ayahNum = String(resolved.ayahNum);
+  audioEl.dataset.pageNum = String(resolved.page);
   if (ayahSrc?.url && audioEl.src !== ayahSrc.url) {
     audioEl.src = ayahSrc.url;
     audioEl.dataset.fallbackSrc = '';
@@ -1009,11 +1149,16 @@ function playSyncedAyah(target, { autoplay = true } = {}) {
   if (srcLabel && ayahSrc) {
     srcLabel.textContent = `✨ Ayah Sync: ${ayahSrc.label}`;
   }
-  const syncBtn = document.getElementById('play-synced-ayah-btn');
-  if (syncBtn) syncBtn.classList.add('btn-primary');
+  document.querySelectorAll('[data-audio-mode="ayah"]').forEach((b) => b.classList.add('btn-primary'));
+  document.querySelectorAll('[data-audio-mode="surah"]').forEach((b) => b.classList.remove('btn-primary'));
+  ui.isAudioPlaying = Boolean(autoplay);
   highlightAyahInDom(resolved);
+  preloadNextAyah(resolved);
   if (autoplay) {
-    audioEl.play().catch(() => {});
+    audioEl.play().catch(() => {
+      ui.isAudioPlaying = false;
+      updateInlinePlayButtonUi();
+    });
   }
 }
 
@@ -1099,37 +1244,81 @@ function renderMushafPageBlock(pageNum, optionsOrInteractive = false) {
   const surface = opts.surface || 'mushaf';
   const sessionMarksMap = opts.highlightSessionMap || (surface === 'modal' ? {} : ui.markedAyahs);
   const savedMistakesPageMap = opts.studentMistakesMap?.[String(p)] || null;
+  const activeSurah = !opts.disablePlayHighlight ? (Number(ui.activePlayingAyah?.surahNum) || Number(ui.activePlayingSurah) || null) : null;
+
+  // Group consecutive ayahs on the same page into Surah sections for clear whole-Surah + active-Ayah highlighting
+  const surahGroups = [];
+  for (const [rawSurahNum, rawAyahNum, rawText] of ayahs) {
+    const sNum = Number(rawSurahNum);
+    const aNum = Number(rawAyahNum);
+    const lastGroup = surahGroups[surahGroups.length - 1];
+    if (!lastGroup || lastGroup.surahNum !== sNum) {
+      surahGroups.push({
+        surahNum: sNum,
+        startsAtFirstAyah: aNum === 1,
+        ayahs: [[sNum, aNum, rawText]],
+      });
+    } else {
+      lastGroup.ayahs.push([sNum, aNum, rawText]);
+    }
+  }
 
   let html = '';
   let lastSurah = null;
-  for (const [surahNum, ayahNum, rawText] of ayahs) {
-    if (ayahNum === 1) {
-      const s = getSurah(surahNum);
-      html += `<div class="mushaf-surah-banner">سورة ${escapeHtml(s.ar)} (${s.num})</div>`;
-      if (surahNum !== 1 && surahNum !== 9) {
+  for (const group of surahGroups) {
+    const sInfo = getSurah(group.surahNum);
+    const isSurahPlaying = activeSurah === group.surahNum;
+    const surahPlayBtnLabel = isSurahPlaying && ui.isAudioPlaying ? '⏸' : t(ui.lang, 'playThisSurahBtn');
+
+    html += `<div class="mushaf-surah-section ${isSurahPlaying ? 'surah-playing' : ''}" data-surah-section="${group.surahNum}">`;
+    if (group.startsAtFirstAyah) {
+      html += `
+        <div class="mushaf-surah-banner ${isSurahPlaying ? 'surah-playing' : ''}" data-surah-banner="${group.surahNum}">
+          <span>سورة ${escapeHtml(sInfo.ar)} (${sInfo.num})</span>
+          <div class="row-wrap" style="gap: 6px; align-items: center;">
+            <span class="surah-playing-pill" data-surah-playing-pill ${isSurahPlaying ? '' : 'hidden'}>${escapeHtml(t(ui.lang, 'surahPlayingBadge'))}</span>
+            ${surface !== 'modal' ? `<button type="button" class="btn btn-sm surah-inline-play-btn" data-play-surah-inline="${group.surahNum}">${escapeHtml(surahPlayBtnLabel)}</button>` : ''}
+          </div>
+        </div>
+      `;
+      if (group.surahNum !== 1 && group.surahNum !== 9) {
         html += `<div class="mushaf-bismillah">${escapeHtml(t('ar', 'bismillah'))}</div>`;
       }
+    } else {
+      html += `
+        <div class="mushaf-surah-continuation ${isSurahPlaying ? 'surah-playing' : ''}" data-surah-banner="${group.surahNum}">
+          <span>سورة ${escapeHtml(sInfo.ar)} (${sInfo.num}) <span style="font-weight: 500; opacity: 0.85;">${escapeHtml(t(ui.lang, 'surahContinueLabel'))}</span></span>
+          <div class="row-wrap" style="gap: 6px; align-items: center;">
+            <span class="surah-playing-pill" data-surah-playing-pill ${isSurahPlaying ? '' : 'hidden'}>${escapeHtml(t(ui.lang, 'surahPlayingBadge'))}</span>
+            ${surface !== 'modal' ? `<button type="button" class="btn btn-sm surah-inline-play-btn" data-play-surah-inline="${group.surahNum}">${escapeHtml(surahPlayBtnLabel)}</button>` : ''}
+          </div>
+        </div>
+      `;
     }
-    let cleanText = rawText;
-    if (ayahNum === 1 && surahNum !== 1 && surahNum !== 9) {
-      cleanText = cleanText.replace(/^بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ\s*/, '');
+
+    for (const [surahNum, ayahNum, rawText] of group.ayahs) {
+      let cleanText = rawText;
+      if (ayahNum === 1 && surahNum !== 1 && surahNum !== 9) {
+        cleanText = cleanText.replace(/^بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ\s*/, '');
+      }
+      const key = `${surahNum}:${ayahNum}`;
+      const markedType = sessionMarksMap?.[key];
+      const savedErr = savedMistakesPageMap?.[key];
+      const isPlaying = ui.activePlayingAyah?.key === key && (!opts.disablePlayHighlight);
+
+      const classes = ['ayah-span'];
+      if (markedType) classes.push(`marked-${markedType}`);
+      if (savedErr) classes.push('student-saved-mistake', `saved-${savedErr.type}`);
+      if (isPlaying) classes.push('ayah-playing');
+
+      const titleAttr = savedErr
+        ? `title="${escapeHtml(`${t(ui.lang, `mistakes.${savedErr.type}`)} (${savedErr.count || 1}x)`)}"`
+        : '';
+
+      html += `<span class="${classes.join(' ')}" data-ayah-key="${key}" data-surah-num="${surahNum}" data-ayah-num="${ayahNum}" data-page-num="${p}" ${opts.interactiveMark ? `data-mark-ayah="${key}"` : ''} ${opts.interactivePlay ? `data-play-ayah="${key}"` : ''} ${titleAttr}>${escapeHtml(cleanText)}<span class="ayah-num">${ayahNum}</span></span> `;
+      lastSurah = surahNum;
     }
-    const key = `${surahNum}:${ayahNum}`;
-    const markedType = sessionMarksMap?.[key];
-    const savedErr = savedMistakesPageMap?.[key];
-    const isPlaying = ui.activePlayingAyah?.key === key && (!opts.disablePlayHighlight);
-
-    const classes = ['ayah-span'];
-    if (markedType) classes.push(`marked-${markedType}`);
-    if (savedErr) classes.push('student-saved-mistake', `saved-${savedErr.type}`);
-    if (isPlaying) classes.push('ayah-playing');
-
-    const titleAttr = savedErr
-      ? `title="${escapeHtml(`${t(ui.lang, `mistakes.${savedErr.type}`)} (${savedErr.count || 1}x)`)}"`
-      : '';
-
-    html += `<span class="${classes.join(' ')}" data-ayah-key="${key}" data-surah-num="${surahNum}" data-ayah-num="${ayahNum}" data-page-num="${p}" ${opts.interactiveMark ? `data-mark-ayah="${key}"` : ''} ${opts.interactivePlay ? `data-play-ayah="${key}"` : ''} ${titleAttr}>${escapeHtml(cleanText)}<span class="ayah-num">${ayahNum}</span></span> `;
-    lastSurah = surahNum;
+    html += `</div>`;
   }
 
   const showActiveBar = surface !== 'modal' && (ui.activePlayingAyah || opts.interactivePlay || ui.syncedAyahPlayMode);
@@ -1151,6 +1340,9 @@ function renderMushafPageBlock(pageNum, optionsOrInteractive = false) {
                  }
                </span>
                <div class="row-wrap" style="gap: 4px;">
+                 <button type="button" class="btn btn-sm ${ui.isAudioPlaying ? 'btn-gold' : 'btn-primary'}" id="mushaf-inline-play-btn" ${!ui.mushaf ? 'disabled' : ''}>
+                   ${escapeHtml(ui.isAudioPlaying ? t(ui.lang, 'pauseFollowBtn') : t(ui.lang, 'playFollowBtn'))}
+                 </button>
                  <button type="button" class="btn btn-sm" data-step-ayah="-1">${escapeHtml(t(ui.lang, 'prevAyahBtn'))}</button>
                  <button type="button" class="btn btn-sm" data-step-ayah="1">${escapeHtml(t(ui.lang, 'nextAyahBtn'))}</button>
                </div>
@@ -1175,8 +1367,11 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
   const activeReciter = ui.audioReciter || 'hudhaifi_local';
   const surahSrc = getSurahAudioSource(s.num, activeReciter, ui.localAudioMap);
 
-  const syncedAyah = ui.syncedAyahPlayMode
-    ? (ui.pendingAyahAudioPlay || ui.activePlayingAyah || resolveDefaultAyahForContext(getActiveListeningPage(s.startPage)))
+  const contextPage = getActiveListeningPage(s.startPage);
+  const isAyahSyncActive = ui.syncedAyahPlayMode && activeReciter !== 'local';
+  const currentActiveMatchesPage = ui.activePlayingAyah && Number(ui.activePlayingAyah.page) === contextPage;
+  const syncedAyah = isAyahSyncActive && ui.mushaf
+    ? (ui.pendingAyahAudioPlay || (currentActiveMatchesPage ? ui.activePlayingAyah : null) || resolveDefaultAyahForContext(contextPage, ui.activePlayingSurah || s.num))
     : null;
   const ayahSrc = syncedAyah ? getAyahAudioSource(syncedAyah.surahNum, syncedAyah.ayahNum, activeReciter, true) : null;
   const effectiveSrcUrl = ayahSrc?.url || surahSrc?.url || '';
@@ -1215,9 +1410,14 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
         <select id="audio-reciter-select" class="select" style="width:auto; min-width: 210px; padding:6px 10px; font-size:12px;">
           ${QURAN_RECITERS.map((r) => `<option value="${r.id}" ${activeReciter === r.id ? 'selected' : ''}>${escapeHtml(ui.lang === 'ar' ? r.nameAr : r.nameEn)}</option>`).join('')}
         </select>
-        <button type="button" class="btn btn-sm ${ui.syncedAyahPlayMode ? 'btn-primary' : 'btn-gold'}" id="play-synced-ayah-btn" ${!ui.mushaf ? 'disabled' : ''}>
-          ${escapeHtml(t(ui.lang, 'syncPlayAyahsBtn'))}
-        </button>
+        <div class="row-wrap" style="gap: 4px;">
+          <button type="button" class="btn btn-sm ${isAyahSyncActive ? 'btn-primary' : ''}" data-audio-mode="ayah" id="play-synced-ayah-btn" ${!ui.mushaf || activeReciter === 'local' ? 'disabled' : ''}>
+            ${escapeHtml(t(ui.lang, 'audioModeAyahBtn'))}
+          </button>
+          <button type="button" class="btn btn-sm ${!isAyahSyncActive ? 'btn-primary' : ''}" data-audio-mode="surah">
+            ${escapeHtml(t(ui.lang, 'audioModeSurahBtn'))}
+          </button>
+        </div>
         <button type="button" class="btn btn-sm" data-step-ayah="-1" ${!ui.mushaf ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'prevAyahBtn'))}</button>
         <button type="button" class="btn btn-sm" data-step-ayah="1" ${!ui.mushaf ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'nextAyahBtn'))}</button>
         <button type="button" class="btn btn-sm" data-audio-surah="${Math.max(1, s.num - 1)}" ${s.num <= 1 ? 'disabled' : ''}>${escapeHtml(t(ui.lang, 'audioPrevSurah'))}</button>
@@ -1238,10 +1438,10 @@ function renderQuranAudioBar(surahNum, compact = false, showSurahSelect = false)
       ${
         effectiveSrcUrl
           ? `<div class="stack-sm">
-               <audio id="quran-audio-player" controls preload="metadata" ${ui.audioLoop && !ui.syncedAyahPlayMode ? 'loop' : ''} src="${escapeHtml(effectiveSrcUrl)}" data-fallback-src="${escapeHtml(effectiveFallback)}" data-surah-num="${syncedAyah?.surahNum || s.num}" style="width: 100%; height: 40px;"></audio>
+               <audio id="quran-audio-player" controls preload="metadata" ${ui.audioLoop && !isAyahSyncActive ? 'loop' : ''} src="${escapeHtml(effectiveSrcUrl)}" data-fallback-src="${escapeHtml(effectiveFallback)}" data-surah-num="${syncedAyah?.surahNum || s.num}" data-ayah-num="${syncedAyah?.ayahNum || 1}" data-page-num="${syncedAyah?.page || contextPage}" style="width: 100%; height: 40px;"></audio>
                <div class="row-between" style="flex-wrap: wrap; gap: 6px;">
                  <div class="muted" id="audio-source-label" style="font-size: 11.5px;" dir="ltr">${ayahSrc ? '✨' : (surahSrc?.isLocal ? '📁 Local Offline:' : '🌐 Stream:')} ${escapeHtml(effectiveLabel)}</div>
-                 ${!ui.syncedAyahPlayMode ? `<div class="muted" style="font-size: 11.5px;">${escapeHtml(t(ui.lang, 'approxSurahSyncNote'))}</div>` : ''}
+                 ${!isAyahSyncActive ? `<div class="muted" style="font-size: 11.5px;">${escapeHtml(t(ui.lang, 'approxSurahSyncNote'))}</div>` : ''}
                </div>
              </div>`
           : `<div class="muted" style="font-size: 12.5px; padding: 8px 10px; border-radius: 8px; border: 1px dashed var(--border); background: var(--surface);">
@@ -1343,12 +1543,14 @@ function renderMushafView() {
         }
       </div>
 
-      ${renderMushafPageBlock(ui.mushafPage, {
-        interactiveMark: canMark && ui.mushafClickMode === 'mark',
-        interactivePlay: !canMark || ui.mushafClickMode === 'listen',
-        studentMistakesMap: focusStudent?.mushafMistakes || null,
-        surface: 'mushaf',
-      })}
+      <div id="mushaf-page-host" data-surface="mushaf" data-page="${ui.mushafPage}">
+        ${renderMushafPageBlock(ui.mushafPage, {
+          interactiveMark: canMark && ui.mushafClickMode === 'mark',
+          interactivePlay: !canMark || ui.mushafClickMode === 'listen',
+          studentMistakesMap: focusStudent?.mushafMistakes || null,
+          surface: 'mushaf',
+        })}
+      </div>
 
       <!-- SHA-256 Quran File Verifier -->
       <div class="card">
@@ -1745,12 +1947,14 @@ function renderTeacherView() {
                        ${Object.keys(ui.markedAyahs || {}).length > 0 ? `<button type="button" class="btn btn-sm" id="clear-marked-ayahs-btn">${escapeHtml(t(ui.lang, 'clearMarkedAyahsBtn'))}</button>` : ''}
                      </div>
                    </div>
-                   ${renderMushafPageBlock(log.startPage, {
-                     interactiveMark: ui.loggerMushafClickMode === 'mark',
-                     interactivePlay: ui.loggerMushafClickMode === 'listen',
-                     studentMistakesMap: selectedStudent?.mushafMistakes || null,
-                     surface: 'logger',
-                   })}
+                   <div id="mushaf-page-host" data-surface="logger" data-page="${log.startPage}">
+                     ${renderMushafPageBlock(log.startPage, {
+                       interactiveMark: ui.loggerMushafClickMode === 'mark',
+                       interactivePlay: ui.loggerMushafClickMode === 'listen',
+                       studentMistakesMap: selectedStudent?.mushafMistakes || null,
+                       surface: 'logger',
+                     })}
+                   </div>
                    ${
                      savedPages.length > 0
                        ? `<div class="card-flat" style="padding: 10px 12px;">
@@ -2465,12 +2669,14 @@ function renderStudentView() {
             <button type="button" class="btn btn-sm" data-open-mushaf-page="${studentPage}">${escapeHtml(t(ui.lang, 'openMushafBtn'))}</button>
           </div>
         </div>
-        ${renderMushafPageBlock(studentPage, {
-          interactiveMark: false,
-          interactivePlay: true,
-          studentMistakesMap: student.mushafMistakes || null,
-          surface: 'student',
-        })}
+        <div id="mushaf-page-host" data-surface="student" data-page="${studentPage}">
+          ${renderMushafPageBlock(studentPage, {
+            interactiveMark: false,
+            interactivePlay: true,
+            studentMistakesMap: student.mushafMistakes || null,
+            surface: 'student',
+          })}
+        </div>
       </div>
 
       <!-- Saved Student Recitation Pages & Mistakes -->
@@ -3387,13 +3593,15 @@ function renderModals() {
                  </div>`
               : ''
           }
-          ${renderMushafPageBlock(activePage, {
-            surface: 'modal',
-            highlightSessionMap: sess.markedAyahs || {},
-            studentMistakesMap: st?.mushafMistakes || null,
-            interactivePlay: true,
-            disablePlayHighlight: false,
-          })}
+          <div id="mushaf-page-host" data-surface="modal" data-page="${activePage}">
+            ${renderMushafPageBlock(activePage, {
+              surface: 'modal',
+              highlightSessionMap: sess.markedAyahs || {},
+              studentMistakesMap: st?.mushafMistakes || null,
+              interactivePlay: true,
+              disablePlayHighlight: false,
+            })}
+          </div>
         </div>
       </div>
     `;
@@ -3422,7 +3630,7 @@ function renderModals() {
                 <div>
                   <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'permanentStorageTitle'))}</strong>
                   <div class="muted" style="font-size: 12px; margin-top: 2px;">
-                    v${state.version || 6} · rev ${state.revision || 1} · ${usageMb} MB · ${escapeHtml((state.updatedAt || '').replace('T', ' ').slice(0, 19))}
+                    [${APP_VERSION}] · DB v${state.version || 6} · rev ${state.revision || 1} · ${usageMb} MB · ${escapeHtml((state.updatedAt || '').replace('T', ' ').slice(0, 19))}
                   </div>
                 </div>
                 <div class="row-wrap">
@@ -3757,47 +3965,196 @@ function bindEvents() {
     btn.addEventListener('click', () => { ui.role = btn.dataset.role; ui.mobileMenuOpen = false; render(); });
   });
 
-  // Mushaf controls & Synchronized Ayah Playback
+  // Mushaf controls & Synchronized Surah + Ayah Playback
   document.getElementById('mushaf-surah-jump')?.addEventListener('change', (e) => {
     ui.mushafPage = Number(e.target.value) || 1;
-    ui.syncedAyahPlayMode = false;
     ui.activePlayingAyah = null;
+    ui.activePlayingSurah = null;
+    ui.isAudioPlaying = false;
     render();
   });
   document.getElementById('mushaf-juz-jump')?.addEventListener('change', (e) => {
     ui.mushafPage = Number(e.target.value) || 1;
-    ui.syncedAyahPlayMode = false;
     ui.activePlayingAyah = null;
+    ui.activePlayingSurah = null;
+    ui.isAudioPlaying = false;
     render();
   });
-  document.getElementById('mushaf-page-input')?.addEventListener('change', (e) => { ui.mushafPage = Math.max(1, Math.min(604, Number(e.target.value) || 1)); render(); });
+  document.getElementById('mushaf-page-input')?.addEventListener('change', (e) => {
+    ui.mushafPage = Math.max(1, Math.min(604, Number(e.target.value) || 1));
+    ui.activePlayingAyah = null;
+    ui.activePlayingSurah = null;
+    ui.isAudioPlaying = false;
+    render();
+  });
   document.getElementById('mushaf-font-dec')?.addEventListener('click', () => { ui.mushafFontSize = Math.max(16, ui.mushafFontSize - 2); render(); });
   document.getElementById('mushaf-font-inc')?.addEventListener('click', () => { ui.mushafFontSize = Math.min(38, ui.mushafFontSize + 2); render(); });
 
-  document.querySelectorAll('[data-mushaf-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = Math.max(1, Math.min(604, Number(btn.dataset.mushafNav) || 1));
-      const surface = btn.dataset.navSurface || '';
-      if (surface === 'modal' && ui.modal?.type === 'sessionMushaf') {
-        ui.modal.page = p;
-      } else if (surface === 'student' || (ui.role === 'student' && !surface)) {
-        ui.studentMushafPage = p;
-        ui.studentAudioSurah = getSurahForPage(p);
-      } else if (surface === 'logger' || (ui.role === 'teacher' && ui.showLoggerMushaf && !surface)) {
-        ui.logger.startPage = p;
-        if (ui.logger.endPage < p) ui.logger.endPage = p;
-      } else {
-        ui.mushafPage = p;
+  const handleAudioToggleOrStart = () => {
+    const audioEl = document.getElementById('quran-audio-player');
+    if (audioEl && !audioEl.paused) {
+      audioEl.pause();
+      return;
+    }
+    if (ui.syncedAyahPlayMode && ui.audioReciter !== 'local') {
+      const page = getActiveListeningPage(1);
+      const currentTarget = (ui.activePlayingAyah && Number(ui.activePlayingAyah.page) === page)
+        ? ui.activePlayingAyah
+        : resolveDefaultAyahForContext(page, ui.activePlayingSurah);
+      playSyncedAyah(currentTarget, { autoplay: true });
+      return;
+    }
+    if (audioEl) {
+      const sNum = Number(audioEl.dataset.surahNum) || getSurahForPage(getActiveListeningPage(1));
+      highlightSurahInDom(sNum);
+      audioEl.play().catch(() => {});
+    }
+  };
+
+  const playSurahFromPage = (targetSurahNum) => {
+    const sNum = Number(targetSurahNum);
+    if (!sNum) return;
+    const audioEl = document.getElementById('quran-audio-player');
+    const currentPage = getActiveListeningPage(1);
+    const activeSNum = Number(ui.activePlayingAyah?.surahNum || ui.activePlayingSurah || 0);
+    if (audioEl && !audioEl.paused && activeSNum === sNum) {
+      audioEl.pause();
+      return;
+    }
+    const pageAyahs = ui.mushaf ? getPageAyahs(ui.mushaf, currentPage) : [];
+    const firstOnPage = pageAyahs.find(([s]) => Number(s) === sNum);
+    const ayahNum = firstOnPage ? Number(firstOnPage[1]) : 1;
+    const key = `${sNum}:${ayahNum}`;
+
+    if (ui.syncedAyahPlayMode && ui.audioReciter !== 'local') {
+      playSyncedAyah({ surahNum: sNum, ayahNum, page: currentPage, key }, { autoplay: true });
+      return;
+    }
+
+    if (audioEl) {
+      const src = getSurahAudioSource(sNum, ui.audioReciter, ui.localAudioMap);
+      audioEl.dataset.surahNum = String(sNum);
+      audioEl.dataset.ayahNum = String(ayahNum);
+      audioEl.dataset.pageNum = String(currentPage);
+      if (src?.url && audioEl.src !== src.url) {
+        audioEl.src = src.url;
+        audioEl.dataset.fallbackSrc = src.fallbackUrl || '';
+        audioEl.load();
       }
-      render();
+      const srcLabel = document.getElementById('audio-source-label');
+      if (srcLabel && src) srcLabel.textContent = `${src.isLocal ? '📁 Local Offline:' : '🌐 Stream:'} ${src.label}`;
+      ui.pendingSeekAyah = ayahNum > 1 ? { surahNum: sNum, ayahNum } : null;
+      ui.isAudioPlaying = true;
+      highlightAyahInDom({ surahNum: sNum, ayahNum, page: currentPage, key });
+      audioEl.play().catch(() => {
+        ui.isAudioPlaying = false;
+        updateInlinePlayButtonUi();
+      });
+    }
+  };
+
+  const bindMushafPageHostEvents = (scopeRoot = document) => {
+    scopeRoot.querySelectorAll('[data-mushaf-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = Math.max(1, Math.min(604, Number(btn.dataset.mushafNav) || 1));
+        const surface = btn.dataset.navSurface || '';
+        ui.activePlayingAyah = null;
+        ui.activePlayingSurah = null;
+        ui.isAudioPlaying = false;
+        if (surface === 'modal' && ui.modal?.type === 'sessionMushaf') {
+          ui.modal.page = p;
+        } else if (surface === 'student' || (ui.role === 'student' && !surface)) {
+          ui.studentMushafPage = p;
+          ui.studentAudioSurah = getSurahForPage(p);
+        } else if (surface === 'logger' || (ui.role === 'teacher' && ui.showLoggerMushaf && !surface)) {
+          ui.logger.startPage = p;
+          if (ui.logger.endPage < p) ui.logger.endPage = p;
+        } else {
+          ui.mushafPage = p;
+        }
+        render();
+      });
     });
-  });
+
+    scopeRoot.querySelectorAll('[data-mark-ayah]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const key = el.dataset.markAyah;
+        const brush = ui.activeMistakeBrush;
+        const prev = ui.markedAyahs[key];
+        if (prev) {
+          ui.logger.mistakes[prev] = Math.max(0, (ui.logger.mistakes[prev] || 0) - 1);
+        }
+        if (brush === 'clear' || prev === brush) {
+          delete ui.markedAyahs[key];
+        } else {
+          ui.markedAyahs[key] = brush;
+          ui.logger.mistakes[brush] = (ui.logger.mistakes[brush] || 0) + 1;
+          showToast(t(ui.lang, 'mushafMarkedToast', {
+            type: t(ui.lang, `mistakes.${brush}`),
+            surah: getSurahName(el.dataset.surahNum),
+            ayah: el.dataset.ayahNum,
+          }));
+        }
+        render();
+      });
+    });
+
+    scopeRoot.querySelectorAll('[data-play-ayah]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const sNum = Number(el.dataset.surahNum);
+        const aNum = Number(el.dataset.ayahNum);
+        const pNum = Number(el.dataset.pageNum) || getActiveListeningPage(1);
+        const key = el.dataset.playAyah;
+        const audioEl = document.getElementById('quran-audio-player');
+
+        if ((!ui.syncedAyahPlayMode || ui.audioReciter === 'local') && audioEl) {
+          const loadedSurah = Number(audioEl.dataset.surahNum) || 0;
+          if (loadedSurah === sNum) {
+            if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+              audioEl.currentTime = estimateProgressForAyah(ui.mushaf, sNum, aNum) * audioEl.duration;
+            } else {
+              ui.pendingSeekAyah = { surahNum: sNum, ayahNum: aNum };
+            }
+            ui.isAudioPlaying = true;
+            highlightAyahInDom({ surahNum: sNum, ayahNum: aNum, page: pNum, key });
+            audioEl.play().catch(() => {
+              ui.isAudioPlaying = false;
+              updateInlinePlayButtonUi();
+            });
+          } else {
+            playSurahFromPage(sNum);
+            ui.pendingSeekAyah = { surahNum: sNum, ayahNum: aNum };
+            highlightAyahInDom({ surahNum: sNum, ayahNum: aNum, page: pNum, key });
+          }
+          return;
+        }
+
+        playSyncedAyah({ surahNum: sNum, ayahNum: aNum, page: pNum, key }, { autoplay: true });
+      });
+    });
+
+    scopeRoot.querySelectorAll('[data-play-surah-inline]').forEach((btn) => {
+      btn.addEventListener('click', () => playSurahFromPage(btn.dataset.playSurahInline));
+    });
+
+    scopeRoot.querySelectorAll('[data-step-ayah]').forEach((btn) => {
+      btn.addEventListener('click', () => stepSyncedAyah(Number(btn.dataset.stepAyah) || 1));
+    });
+
+    scopeRoot.querySelector('#mushaf-inline-play-btn')?.addEventListener('click', handleAudioToggleOrStart);
+  };
+
+  window.__bindMushafHostEvents = bindMushafPageHostEvents;
+  bindMushafPageHostEvents(document);
 
   document.querySelectorAll('[data-open-mushaf-page]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.mushafPage = Number(btn.dataset.openMushafPage) || 1;
       ui.modalJuzNum = null;
       ui.modal = null;
+      ui.activePlayingAyah = null;
+      ui.activePlayingSurah = null;
+      ui.isAudioPlaying = false;
       ui.role = 'mushaf';
       render();
     });
@@ -3858,43 +4215,6 @@ function bindEvents() {
     render();
   });
 
-  document.querySelectorAll('[data-mark-ayah]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const key = el.dataset.markAyah;
-      const brush = ui.activeMistakeBrush;
-      const prev = ui.markedAyahs[key];
-      if (prev) {
-        ui.logger.mistakes[prev] = Math.max(0, (ui.logger.mistakes[prev] || 0) - 1);
-      }
-      if (brush === 'clear' || prev === brush) {
-        delete ui.markedAyahs[key];
-      } else {
-        ui.markedAyahs[key] = brush;
-        ui.logger.mistakes[brush] = (ui.logger.mistakes[brush] || 0) + 1;
-        showToast(t(ui.lang, 'mushafMarkedToast', {
-          type: t(ui.lang, `mistakes.${brush}`),
-          surah: getSurahName(el.dataset.surahNum),
-          ayah: el.dataset.ayahNum,
-        }));
-      }
-      render();
-    });
-  });
-
-  document.querySelectorAll('[data-play-ayah]').forEach((el) => {
-    el.addEventListener('click', () => {
-      playSyncedAyah(
-        {
-          surahNum: Number(el.dataset.surahNum),
-          ayahNum: Number(el.dataset.ayahNum),
-          page: Number(el.dataset.pageNum) || getActiveListeningPage(1),
-          key: el.dataset.playAyah,
-        },
-        { autoplay: true }
-      );
-    });
-  });
-
   document.getElementById('toggle-logger-mushaf-btn')?.addEventListener('click', () => {
     ui.showLoggerMushaf = !ui.showLoggerMushaf;
     render();
@@ -3922,18 +4242,29 @@ function bindEvents() {
     }
   });
 
-  // Quran Audio Player, Synchronized Ayah Playback & Local Folder Linking
-  document.getElementById('play-synced-ayah-btn')?.addEventListener('click', () => {
-    const audioEl = document.getElementById('quran-audio-player');
-    if (ui.syncedAyahPlayMode && ui.activePlayingAyah && audioEl && !audioEl.paused) {
-      audioEl.pause();
-      return;
-    }
-    playSyncedAyah(ui.activePlayingAyah || null, { autoplay: true });
+  // Quran Audio Player, Synchronized Surah+Ayah Mode & Local Folder Linking
+  document.querySelectorAll('[data-audio-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.audioMode;
+      const wasPlaying = ui.isAudioPlaying;
+      ui.syncedAyahPlayMode = mode === 'ayah';
+      if (ui.syncedAyahPlayMode) {
+        const page = getActiveListeningPage(1);
+        const target = (ui.activePlayingAyah && Number(ui.activePlayingAyah.page) === page)
+          ? ui.activePlayingAyah
+          : resolveDefaultAyahForContext(page, ui.activePlayingSurah);
+        if (target) {
+          ui.activePlayingAyah = target;
+          ui.activePlayingSurah = target.surahNum;
+          ui.pendingAyahAudioPlay = { ...target, autoplay: wasPlaying };
+        }
+      } else {
+        ui.autoPlayNextAudio = wasPlaying;
+      }
+      render();
+    });
   });
-  document.querySelectorAll('[data-step-ayah]').forEach((btn) => {
-    btn.addEventListener('click', () => stepSyncedAyah(Number(btn.dataset.stepAyah) || 1));
-  });
+
   document.getElementById('audio-auto-page-turn')?.addEventListener('change', (e) => {
     ui.autoPageTurn = e.target.checked;
   });
@@ -3949,29 +4280,100 @@ function bindEvents() {
         audioEl.load();
       }
     });
+    audioEl.addEventListener('loadedmetadata', () => {
+      const surahNum = Number(audioEl.dataset.surahNum) || 0;
+      if (ui.pendingSeekAyah && ui.pendingSeekAyah.surahNum === surahNum && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+        audioEl.currentTime = estimateProgressForAyah(ui.mushaf, surahNum, ui.pendingSeekAyah.ayahNum) * audioEl.duration;
+        ui.pendingSeekAyah = null;
+      }
+    });
+    const onPlayStart = () => {
+      ui.isAudioPlaying = true;
+      const isAyahSync = ui.syncedAyahPlayMode && ui.audioReciter !== 'local';
+      if (isAyahSync) {
+        const sNum = Number(audioEl.dataset.surahNum) || getSurahForPage(getActiveListeningPage(1));
+        const aNum = Number(audioEl.dataset.ayahNum) || 1;
+        const pNum = Number(audioEl.dataset.pageNum) || getActiveListeningPage(1);
+        const target = (ui.activePlayingAyah && Number(ui.activePlayingAyah.page) === pNum)
+          ? ui.activePlayingAyah
+          : { surahNum: sNum, ayahNum: aNum, page: pNum, key: `${sNum}:${aNum}` };
+        highlightAyahInDom(target);
+        preloadNextAyah(target);
+      } else if (ui.mushaf) {
+        const surahNum = Number(audioEl.dataset.surahNum) || getSurahForPage(getActiveListeningPage(1));
+        const activePage = getActiveListeningPage(1);
+        const pageAyahs = getPageAyahs(ui.mushaf, activePage);
+        if (!pageAyahs.some(([s]) => Number(s) === surahNum) && ui.autoPageTurn) {
+          updateMushafPageHostInPlace(getSurah(surahNum).startPage);
+        }
+        highlightSurahInDom(surahNum);
+        if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+          const est = estimateAyahAtProgress(ui.mushaf, surahNum, audioEl.currentTime / audioEl.duration);
+          if (est) {
+            if (ui.autoPageTurn && est.page !== getActiveListeningPage(1)) updateMushafPageHostInPlace(est.page);
+            highlightAyahInDom(est);
+          }
+        } else {
+          const curPageAyahs = getPageAyahs(ui.mushaf, getActiveListeningPage(1));
+          const firstMatch = curPageAyahs.find(([s]) => Number(s) === surahNum) || curPageAyahs[0];
+          if (firstMatch) {
+            const pNow = getActiveListeningPage(1);
+            highlightAyahInDom({ surahNum: Number(firstMatch[0]), ayahNum: Number(firstMatch[1]), page: pNow, key: `${firstMatch[0]}:${firstMatch[1]}` });
+          }
+        }
+      }
+      updateInlinePlayButtonUi();
+    };
+    audioEl.addEventListener('play', onPlayStart);
+    audioEl.addEventListener('playing', onPlayStart);
+    audioEl.addEventListener('pause', () => {
+      if (!audioEl.ended) {
+        ui.isAudioPlaying = false;
+        updateInlinePlayButtonUi();
+      }
+    });
     audioEl.addEventListener('ended', () => {
-      if (!ui.syncedAyahPlayMode) return;
-      if (ui.audioLoop) {
-        audioEl.currentTime = 0;
-        audioEl.play().catch(() => {});
+      if (ui.syncedAyahPlayMode && ui.audioReciter !== 'local') {
+        if (ui.audioLoop) {
+          audioEl.currentTime = 0;
+          audioEl.play().catch(() => {});
+        } else {
+          stepSyncedAyah(1);
+        }
       } else {
-        stepSyncedAyah(1);
+        ui.isAudioPlaying = false;
+        updateInlinePlayButtonUi();
       }
     });
     audioEl.addEventListener('timeupdate', () => {
-      if (ui.syncedAyahPlayMode || !ui.mushaf || !audioEl.duration || audioEl.duration <= 0) return;
-      const ratio = audioEl.currentTime / audioEl.duration;
+      if ((ui.syncedAyahPlayMode && ui.audioReciter !== 'local') || !ui.mushaf) return;
       const surahNum = Number(audioEl.dataset.surahNum) || getSurahForPage(getActiveListeningPage(1));
+      if (ui.activePlayingSurah !== surahNum) highlightSurahInDom(surahNum);
+      if (!audioEl.duration || audioEl.duration <= 0) return;
+      const ratio = audioEl.currentTime / audioEl.duration;
       const est = estimateAyahAtProgress(ui.mushaf, surahNum, ratio);
-      if (est && est.key !== ui.activePlayingAyah?.key) {
-        highlightAyahInDom(est);
+      if (est) {
+        if (ui.autoPageTurn && est.page !== getActiveListeningPage(1)) {
+          updateMushafPageHostInPlace(est.page);
+        }
+        const domActive = document.querySelector(`.ayah-span.ayah-playing[data-ayah-key="${est.key}"]`);
+        if (est.key !== ui.activePlayingAyah?.key || !domActive) {
+          highlightAyahInDom(est);
+        }
       }
     });
     if (ui.pendingAyahAudioPlay) {
       const pending = ui.pendingAyahAudioPlay;
       ui.pendingAyahAudioPlay = null;
+      ui.isAudioPlaying = Boolean(pending.autoplay);
       highlightAyahInDom(pending);
-      if (pending.autoplay) audioEl.play().catch(() => {});
+      preloadNextAyah(pending);
+      if (pending.autoplay) {
+        audioEl.play().catch(() => {
+          ui.isAudioPlaying = false;
+          updateInlinePlayButtonUi();
+        });
+      }
     } else if (ui.autoPlayNextAudio) {
       ui.autoPlayNextAudio = false;
       audioEl.play().catch(() => {});
@@ -4000,8 +4402,9 @@ function bindEvents() {
     const s = getSurah(e.target.value);
     ui.studentAudioSurah = s.num;
     ui.studentMushafPage = s.startPage;
-    ui.syncedAyahPlayMode = false;
     ui.activePlayingAyah = null;
+    ui.activePlayingSurah = s.num;
+    ui.isAudioPlaying = false;
     ui.autoPlayNextAudio = true;
     render();
   });
@@ -4014,7 +4417,7 @@ function bindEvents() {
   document.getElementById('audio-loop-checkbox')?.addEventListener('change', (e) => {
     ui.audioLoop = e.target.checked;
     const a = document.getElementById('quran-audio-player');
-    if (a && !ui.syncedAyahPlayMode) a.loop = ui.audioLoop;
+    if (a && (!ui.syncedAyahPlayMode || ui.audioReciter === 'local')) a.loop = ui.audioLoop;
   });
   document.querySelectorAll('[data-play-student-surah]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4022,8 +4425,9 @@ function bindEvents() {
       ui.studentAudioSurah = s.num;
       ui.studentMushafPage = s.startPage;
       ui.modalJuzNum = null;
-      ui.syncedAyahPlayMode = false;
       ui.activePlayingAyah = null;
+      ui.activePlayingSurah = s.num;
+      ui.isAudioPlaying = false;
       ui.autoPlayNextAudio = true;
       render();
     });
@@ -4031,8 +4435,9 @@ function bindEvents() {
   document.querySelectorAll('[data-audio-surah]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const s = getSurah(btn.dataset.audioSurah);
-      ui.syncedAyahPlayMode = false;
       ui.activePlayingAyah = null;
+      ui.activePlayingSurah = s.num;
+      ui.isAudioPlaying = false;
       if (ui.role === 'student') {
         ui.studentAudioSurah = s.num;
         ui.studentMushafPage = s.startPage;
@@ -4936,7 +5341,20 @@ async function init() {
   });
   window.addEventListener('offline', () => render());
 
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    let hadController = Boolean(navigator.serviceWorker.controller);
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !swReloaded) {
+        swReloaded = true;
+        window.location.reload();
+      }
+    });
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => { try { reg.update(); } catch {} })
+      .catch(() => {});
+  }
 
   render();
   const linkedFromUrl = await checkUrlHashForCloudSync();

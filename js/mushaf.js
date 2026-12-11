@@ -321,12 +321,28 @@ export function estimateAyahAtProgress(mushaf, surahNum, progressRatio) {
   let cum = 0;
   for (const item of list) {
     cum += item.weight;
-    if (cum >= targetWeight) {
+    if (cum > targetWeight) {
       return { surahNum: item.surahNum, ayahNum: item.ayahNum, page: item.page, key: item.key };
     }
   }
   const last = list[list.length - 1];
   return { surahNum: last.surahNum, ayahNum: last.ayahNum, page: last.page, key: last.key };
+}
+
+export function estimateProgressForAyah(mushaf, surahNum, ayahNum) {
+  const list = getSurahAyahList(mushaf, surahNum);
+  if (list.length === 0) return 0;
+  const targetAyah = Number(ayahNum) || 1;
+  const idx = list.findIndex((item) => item.ayahNum === targetAyah);
+  if (idx <= 0) return 0;
+  const totalWeight = list.reduce((acc, item) => acc + item.weight, 0);
+  if (totalWeight <= 0) return 0;
+  let beforeWeight = 0;
+  for (let i = 0; i < idx; i++) {
+    beforeWeight += list[i].weight;
+  }
+  const safeOffset = (list[idx]?.weight || 0) * 0.05;
+  return Math.max(0, Math.min(0.9999, (beforeWeight + safeOffset) / totalWeight));
 }
 
 export function getNextAyahInMushaf(mushaf, pageNum, currentKey, direction = 1) {

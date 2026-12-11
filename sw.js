@@ -1,4 +1,4 @@
-const CACHE_NAME = 'itqan-halaqah-v8';
+const CACHE_NAME = 'itqan-halaqah-v9';
 const ASSETS = [
   './',
   './index.html',
@@ -40,16 +40,33 @@ self.addEventListener('fetch', (event) => {
   // Never intercept Supabase cloud sync API or cross-origin audio streams
   if (url.origin !== self.location.origin || url.pathname.includes('/audio/')) return;
 
+  const isHeavyStaticAsset = url.pathname.includes('/data/quran-pages.json') || url.pathname.includes('/icons/');
+  if (isHeavyStaticAsset) {
+    event.respondWith(
+      caches.match(req).then((cached) =>
+        cached ||
+        fetch(req).then((resp) => {
+          if (resp && resp.status === 200 && resp.type === 'basic') {
+            const clone = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          }
+          return resp;
+        }).catch(() => cached)
+      )
+    );
+    return;
+  }
+
+  // Network-first for HTML/JS/CSS/manifest so deployed version updates apply immediately on refresh
   event.respondWith(
-    caches.match(req).then((cached) =>
-      cached ||
-      fetch(req).then((resp) => {
+    fetch(req)
+      .then((resp) => {
         if (resp && resp.status === 200 && resp.type === 'basic') {
           const clone = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
         }
         return resp;
-      }).catch(() => cached)
-    )
+      })
+      .catch(() => caches.match(req))
   );
 });

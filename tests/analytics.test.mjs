@@ -64,6 +64,7 @@ import {
   getAyahAudioSource,
   getSurahAyahList,
   estimateAyahAtProgress,
+  estimateProgressForAyah,
   getNextAyahInMushaf,
 } from '../js/mushaf.js';
 import {
@@ -657,6 +658,27 @@ test('Permanent backup scheduler, daily email summary, dispatch log, and replace
   assert.equal(targetState.students.length, parsedJson.students.length);
   assert.equal(targetState.backupSettings.recipientEmail, 'admin@itqan.org');
 });
+
+test('estimateProgressForAyah round-trips through estimateAyahAtProgress and multi-Surah page 604 steps cleanly between Surahs', () => {
+  const mushaf = JSON.parse(fs.readFileSync(new URL('../data/quran-pages.json', import.meta.url), 'utf8'));
+
+  assert.equal(estimateProgressForAyah(mushaf, 1, 1), 0);
+
+  const p4 = estimateProgressForAyah(mushaf, 1, 4);
+  assert.ok(p4 > 0 && p4 < 1);
+  const roundTrip4 = estimateAyahAtProgress(mushaf, 1, p4);
+  assert.equal(roundTrip4?.key, '1:4');
+
+  const page604 = mushaf.pages['604'];
+  assert.ok(Array.isArray(page604) && page604.length > 0);
+  const surahsOn604 = [...new Set(page604.map(([s]) => Number(s)))];
+  assert.deepEqual(surahsOn604, [112, 113, 114]);
+
+  const nextAfter112 = getNextAyahInMushaf(mushaf, 604, '112:4', 1);
+  assert.equal(nextAfter112?.page, 604);
+  assert.equal(nextAfter112?.key, '113:1');
+});
+
 
 
 
