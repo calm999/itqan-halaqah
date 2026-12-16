@@ -111,6 +111,8 @@ import {
   loadGithubDbConfig,
   saveGithubDbConfig,
   clearGithubDbConfig,
+  shouldApplyRemoteState,
+  loadDefaultCloudConfigFile,
   pullStateFromGithub,
   pushStateToGithub,
   isEndOfDayBackupDue,
@@ -119,7 +121,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v10';
+const APP_VERSION = 'v11';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -197,6 +199,10 @@ const ui = {
   eodBannerDismissedDate: '',
   dbSaveStatus: 'saved',
   githubPushTimer: null,
+  githubPushInFlight: false,
+  githubPendingState: null,
+  githubSyncStatus: 'idle', // idle | pushing | synced | error
+  githubLastError: '',
   cloudStatus: { status: 'disconnected', lastError: '', lastSyncedAt: '', roomId: '' },
   logger: {
     studentId: '',
@@ -214,13 +220,82 @@ const ui = {
 let state = null;
 const todayIso = () => getLocalTodayDateStr();
 
+function refreshCurrentAuthUserFromState() {
+  if (!ui.authUser || !state) return;
+  let updated = null;
+  if (ui.authUser.role === 'supervisor') {
+    const sup = (state.supervisors || []).find((x) => x.id === ui.authUser.id);
+    if (sup) {
+      updated = {
+        ...ui.authUser,
+        level: Number(sup.level) === 2 ? 2 : 1,
+        username: sup.username,
+        nameAr: sup.nameAr,
+        nameEn: sup.nameEn,
+        regions: Array.isArray(sup.regions) ? [...sup.regions] : ui.authUser.regions,
+        email: sup.email || '',
+        whatsapp: sup.whatsapp || '',
+      };
+    }
+  } else if (ui.authUser.role === 'teacher') {
+    const tr = (state.teachers || []).find((x) => x.id === ui.authUser.id);
+    if (tr) {
+      updated = {
+        ...ui.authUser,
+        username: tr.username,
+        nameAr: tr.nameAr,
+        nameEn: tr.nameEn,
+        email: tr.email || '',
+        whatsapp: tr.whatsapp || '',
+      };
+    }
+  } else if (ui.authUser.role === 'student') {
+    const st = (state.students || []).find((x) => x.id === ui.authUser.id);
+    if (st) {
+      updated = {
+        ...ui.authUser,
+        username: st.username,
+        nameAr: st.nameAr,
+        nameEn: st.nameEn,
+        circleId: st.circleId,
+      };
+    }
+  }
+  if (updated) {
+    ui.authUser = updated;
+    try { localStorage.setItem(AUTH_KEY, JSON.stringify(updated)); } catch {}
+  }
+}
+
+async function applyRemoteStateIfNewer(remoteState, { toast = false } = {}) {
+  if (!shouldApplyRemoteState(state, remoteState)) return false;
+  state = normalizeState({ ...remoteState, syncQueue: state?.syncQueue || [] });
+  await saveLocalState(state, { preserveMeta: true });
+  refreshCurrentAuthUserFromState();
+  if (toast) showToast(t(ui.lang, 'cloudRemoteUpdatedToast'));
+  render();
+  return true;
+}
+
+async function syncFromGithubOnBackground({ silent = false } = {}) {
+  if (isOffline()) return false;
+  const ghCfg = loadGithubDbConfig();
+  if (!ghCfg.owner || !ghCfg.repo) return false;
+  const res = await pullStateFromGithub(ghCfg);
+  if (res.ok && res.found && res.state) {
+    const applied = await applyRemoteStateIfNewer(res.state, { toast: !silent });
+    if (ghCfg.token && ghCfg.autoPush) {
+      ui.githubSyncStatus = 'synced';
+      updateDbSavedPill('saved');
+    }
+    return applied;
+  }
+  return false;
+}
+
 const cloudSync = createCloudSyncController({
   onRemoteState: async (remoteState) => {
-    if (!remoteState || !Array.isArray(remoteState.students)) return;
-    state = normalizeState({ ...remoteState, syncQueue: state?.syncQueue || [] });
-    await saveLocalState(state);
-    showToast(t(ui.lang, 'cloudRemoteUpdatedToast'));
-    render();
+    await applyRemoteStateIfNewer(remoteState, { toast: true });
   },
   onStatusChange: (st) => {
     ui.cloudStatus = st;
@@ -235,32 +310,79 @@ const cloudSync = createCloudSyncController({
               ? t(ui.lang, 'cloudError')
               : t(ui.lang, 'cloudSyncBtn');
     }
+    updateDbSavedPill(ui.dbSaveStatus);
   },
 });
+
+function getDbSavedBadgeLabel(status = ui.dbSaveStatus) {
+  if (status === 'saving' || ui.githubSyncStatus === 'pushing') {
+    return t(ui.lang, 'dbSyncingBadge');
+  }
+  const gh = loadGithubDbConfig();
+  if (ui.cloudStatus.status === 'connected') {
+    return `${t(ui.lang, 'dbSavedCloudBadge')}${ui.linkedFileName ? ' · 📄' : ''}`;
+  }
+  if (gh.autoPush && gh.token) {
+    if (ui.githubSyncStatus === 'error') {
+      return `⚠ GitHub`;
+    }
+    return `${t(ui.lang, 'dbSavedGithubBadge')}${ui.linkedFileName ? ' · 📄' : ''}`;
+  }
+  return `${t(ui.lang, 'dbLocalOnlyBadge')}${ui.linkedFileName ? ' · 📄' : ''}`;
+}
 
 function updateDbSavedPill(status = 'saved') {
   ui.dbSaveStatus = status;
   const pill = document.getElementById('db-saved-pill');
   if (pill) {
-    pill.textContent =
-      status === 'saving'
-        ? t(ui.lang, 'dbSyncingBadge')
-        : `${t(ui.lang, 'dbSavedBadge')}${ui.linkedFileName ? ' · 📄' : ''}`;
+    pill.textContent = getDbSavedBadgeLabel(status);
+  }
+}
+
+async function flushGithubDbPushQueue() {
+  if (ui.githubPushInFlight || !ui.githubPendingState) return;
+  if (isOffline()) return;
+  const gh = loadGithubDbConfig();
+  if (!gh.autoPush || !gh.token || !gh.owner || !gh.repo) {
+    ui.githubPendingState = null;
+    return;
+  }
+
+  ui.githubPushInFlight = true;
+  ui.githubSyncStatus = 'pushing';
+  updateDbSavedPill('saving');
+  try {
+    while (ui.githubPendingState) {
+      const snapshotToPush = ui.githubPendingState;
+      ui.githubPendingState = null;
+      const res = await pushStateToGithub(gh, snapshotToPush);
+      if (res.ok) {
+        ui.githubSyncStatus = 'synced';
+        ui.githubLastError = '';
+        if (state?.backupSettings) {
+          state.backupSettings.lastGithubCommitAt = res.updatedAt;
+          await saveLocalState(state, { preserveMeta: true });
+        }
+      } else {
+        ui.githubSyncStatus = 'error';
+        ui.githubLastError = res.reason || 'Error';
+        showToast(t(ui.lang, 'githubSyncErrorToast', { reason: ui.githubLastError }));
+        break;
+      }
+    }
+  } finally {
+    ui.githubPushInFlight = false;
+    updateDbSavedPill('saved');
   }
 }
 
 function scheduleGithubDbPush(nextState) {
+  ui.githubPendingState = nextState;
   if (ui.githubPushTimer) clearTimeout(ui.githubPushTimer);
-  ui.githubPushTimer = setTimeout(async () => {
+  ui.githubPushTimer = setTimeout(() => {
     ui.githubPushTimer = null;
-    if (isOffline()) return;
-    const gh = loadGithubDbConfig();
-    if (!gh.autoPush || !gh.token || !gh.owner || !gh.repo) return;
-    const res = await pushStateToGithub(gh, nextState);
-    if (res.ok && state?.backupSettings) {
-      state.backupSettings.lastGithubCommitAt = res.updatedAt;
-    }
-  }, 1500);
+    flushGithubDbPushQueue();
+  }, 900);
 }
 
 async function saveState(nextState) {
@@ -811,9 +933,9 @@ function renderHeader() {
       </button>
       <div class="topbar-controls ${ui.mobileMenuOpen ? '' : 'mobile-collapsed'}">
         ${renderThemeSwatches()}
-        <span class="status-pill is-online" id="db-saved-pill" title="${escapeHtml(t(ui.lang, 'permanentStorageTitle'))}">
-          ${escapeHtml(ui.dbSaveStatus === 'saving' ? t(ui.lang, 'dbSyncingBadge') : `${t(ui.lang, 'dbSavedBadge')}${ui.linkedFileName ? ' · 📄' : ''}`)}
-        </span>
+        <button type="button" class="status-pill is-online" id="db-saved-pill" style="cursor:pointer;" title="${escapeHtml(t(ui.lang, 'permanentStorageTitle'))}">
+          ${escapeHtml(getDbSavedBadgeLabel())}
+        </button>
         <button class="btn btn-sm" id="open-db-backup-btn" type="button" title="${escapeHtml(t(ui.lang, 'dbBackupModalTitle'))}">
           ${escapeHtml(t(ui.lang, 'dbBackupBtn'))}
         </button>
@@ -3721,15 +3843,23 @@ function renderModals() {
 
             <!-- 4. GitHub Repository DB Auto-Commit -->
             <form class="card-flat stack-sm" id="github-db-form">
-              <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'githubDbTitle'))}</strong>
+              <div class="row-between" style="flex-wrap:wrap; gap:6px;">
+                <strong style="font-size: 13px;">${escapeHtml(t(ui.lang, 'githubDbTitle'))}</strong>
+                ${
+                  gh.token && gh.autoPush
+                    ? `<span class="badge ${ui.githubSyncStatus === 'error' ? 'badge-atRisk' : 'badge-excellent'}">${escapeHtml(ui.githubSyncStatus === 'error' ? `⚠ ${ui.githubLastError || 'Error'}` : t(ui.lang, 'dbSavedGithubBadge'))}</span>`
+                    : ''
+                }
+              </div>
+              <p class="muted" style="margin: 0; font-size: 12px;">${escapeHtml(t(ui.lang, 'githubPublicAutoLoadHint'))}</p>
               <div class="form-grid">
                 <div class="form-field">
                   <label for="gh-db-owner">GitHub Owner</label>
-                  <input id="gh-db-owner" class="input" dir="ltr" value="${escapeHtml(gh.owner || '')}" />
+                  <input id="gh-db-owner" class="input" dir="ltr" value="${escapeHtml(gh.owner || 'calm999')}" />
                 </div>
                 <div class="form-field">
                   <label for="gh-db-repo">Repository</label>
-                  <input id="gh-db-repo" class="input" dir="ltr" value="${escapeHtml(gh.repo || '')}" />
+                  <input id="gh-db-repo" class="input" dir="ltr" value="${escapeHtml(gh.repo || 'itqan-halaqah')}" />
                 </div>
                 <div class="form-field">
                   <label for="gh-db-branch">${escapeHtml(t(ui.lang, 'githubBranchLabel'))}</label>
@@ -3744,7 +3874,7 @@ function renderModals() {
                 </div>
               </div>
               <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; cursor:pointer;">
-                <input type="checkbox" id="gh-db-auto-push" ${gh.autoPush ? 'checked' : ''} />
+                <input type="checkbox" id="gh-db-auto-push" ${gh.token ? (gh.autoPush ? 'checked' : '') : 'checked'} />
                 <span>${escapeHtml(t(ui.lang, 'githubAutoPushLabel'))}</span>
               </label>
               <div class="row-wrap" style="justify-content: flex-end; gap: 6px;">
@@ -4901,6 +5031,7 @@ function bindEvents() {
       email: document.getElementById('sup-email').value.trim(),
       whatsapp: document.getElementById('sup-whatsapp').value.trim(),
     });
+    refreshCurrentAuthUserFromState();
     await saveState(state); ui.modal = null; showToast(t(ui.lang, 'savedChangesToast')); render();
   });
 
@@ -5185,44 +5316,87 @@ function bindEvents() {
     await performDailyBackupSend(state, { silent: false });
   });
 
+  document.getElementById('db-saved-pill')?.addEventListener('click', async () => {
+    ui.backupModalSnapshots = await listDailySnapshots();
+    ui.modal = { type: 'dbBackup' };
+    render();
+  });
+
   const readGithubFormCfg = () => saveGithubDbConfig({
-    owner: document.getElementById('gh-db-owner')?.value?.trim() || '',
-    repo: document.getElementById('gh-db-repo')?.value?.trim() || '',
+    owner: document.getElementById('gh-db-owner')?.value?.trim() || 'calm999',
+    repo: document.getElementById('gh-db-repo')?.value?.trim() || 'itqan-halaqah',
     branch: document.getElementById('gh-db-branch')?.value?.trim() || 'main',
     path: document.getElementById('gh-db-path')?.value?.trim() || 'data/itqan-db.json',
     token: document.getElementById('gh-db-token')?.value?.trim() || '',
     autoPush: Boolean(document.getElementById('gh-db-auto-push')?.checked),
   });
-  document.getElementById('github-db-form')?.addEventListener('submit', (e) => {
+  document.getElementById('github-db-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    readGithubFormCfg();
-    showToast(t(ui.lang, 'savedChangesToast'));
+    const cfg = readGithubFormCfg();
+    if (cfg.token && cfg.autoPush && !isOffline()) {
+      const pullRes = await pullStateFromGithub(cfg);
+      if (pullRes.ok && pullRes.found && pullRes.state && shouldApplyRemoteState(state, pullRes.state)) {
+        await applyRemoteStateIfNewer(pullRes.state, { toast: true });
+        ui.githubSyncStatus = 'synced';
+      } else {
+        const pushRes = await pushStateToGithub(cfg, state);
+        if (pushRes.ok) {
+          ui.githubSyncStatus = 'synced';
+          ui.githubLastError = '';
+          state.backupSettings.lastGithubCommitAt = pushRes.updatedAt;
+          await saveLocalState(state, { preserveMeta: true });
+          showToast(t(ui.lang, 'githubSyncedToast'));
+        } else {
+          ui.githubSyncStatus = 'error';
+          ui.githubLastError = pushRes.reason || '';
+          showToast(t(ui.lang, 'githubSyncErrorToast', { reason: pushRes.reason || '' }));
+        }
+      }
+    } else {
+      showToast(t(ui.lang, 'savedChangesToast'));
+    }
+    updateDbSavedPill('saved');
     render();
   });
   document.getElementById('github-pull-now-btn')?.addEventListener('click', async () => {
     const cfg = readGithubFormCfg();
     const res = await pullStateFromGithub(cfg);
     if (res.ok && res.found && res.state) {
-      state = normalizeState(res.state);
-      await saveLocalState(state);
+      state = normalizeState({ ...res.state, syncQueue: state?.syncQueue || [] });
+      await saveLocalState(state, { preserveMeta: true });
+      refreshCurrentAuthUserFromState();
+      ui.githubSyncStatus = 'synced';
       showToast(t(ui.lang, 'cloudRemoteUpdatedToast'));
       render();
     } else if (res.ok && !res.found) {
       showToast(t(ui.lang, 'noLogs'));
     } else {
+      ui.githubSyncStatus = 'error';
+      ui.githubLastError = res.reason || '';
       showToast(`${t(ui.lang, 'cloudError')}: ${res.reason || ''}`);
     }
   });
   document.getElementById('github-push-now-btn')?.addEventListener('click', async () => {
     const cfg = readGithubFormCfg();
+    if (state.isDemoSeed) {
+      state.isDemoSeed = false;
+      state.updatedAt = new Date().toISOString();
+      state.revision = (Number(state.revision) || 0) + 1;
+    }
     const res = await pushStateToGithub(cfg, state);
     if (res.ok) {
+      ui.githubSyncStatus = 'synced';
+      ui.githubLastError = '';
       state.backupSettings.lastGithubCommitAt = res.updatedAt;
-      await saveLocalState(state);
-      showToast(t(ui.lang, 'savedChangesToast'));
+      await saveLocalState(state, { preserveMeta: true });
+      showToast(t(ui.lang, 'githubSyncedToast'));
+      updateDbSavedPill('saved');
       render();
     } else {
-      showToast(`${t(ui.lang, 'cloudError')}: ${res.reason || ''}`);
+      ui.githubSyncStatus = 'error';
+      ui.githubLastError = res.reason || '';
+      showToast(t(ui.lang, 'githubSyncErrorToast', { reason: res.reason || '' }));
+      updateDbSavedPill('saved');
     }
   });
 
@@ -5338,6 +5512,8 @@ async function init() {
     }
     if (!ui.simulatedOffline && cloudSync.isConnected()) {
       await cloudSync.pullState();
+    } else if (!ui.simulatedOffline) {
+      await syncFromGithubOnBackground();
     }
     render();
   });
@@ -5360,24 +5536,23 @@ async function init() {
 
   render();
   const linkedFromUrl = await checkUrlHashForCloudSync();
-  if (!linkedFromUrl) {
-    const savedCloud = loadCloudConfig();
-    if (savedCloud && savedCloud.enabled !== false && !isOffline()) {
+  if (!linkedFromUrl && !isOffline()) {
+    let savedCloud = loadCloudConfig();
+    if (!savedCloud) {
+      const repoCloud = await loadDefaultCloudConfigFile('./data/cloud-config.json');
+      if (repoCloud) {
+        saveCloudConfig(repoCloud);
+        savedCloud = repoCloud;
+      }
+    }
+    if (savedCloud && savedCloud.enabled !== false) {
       cloudSync.connect(savedCloud, state).then(() => render());
     }
   }
 
-  const ghCfg = loadGithubDbConfig();
-  if (ghCfg.autoPush && ghCfg.token && ghCfg.owner && ghCfg.repo && !isOffline()) {
-    pullStateFromGithub(ghCfg)
-      .then(async (res) => {
-        if (res.ok && res.found && res.state && res.updatedAt && (!state.updatedAt || res.updatedAt > state.updatedAt)) {
-          state = normalizeState(res.state);
-          await saveLocalState(state);
-          render();
-        }
-      })
-      .catch(() => {});
+  // Always pull latest shared database from GitHub (uses PAT if configured, or public raw JSON on any device)
+  if (!isOffline()) {
+    syncFromGithubOnBackground().catch(() => {});
   }
 
   // Load complete 604-page Quran in background so first paint is instant
@@ -5390,9 +5565,13 @@ async function init() {
     })
     .catch(() => {});
 
-  // Check end-of-day backup scheduler every 60 seconds
+  // Check end-of-day backup scheduler & background GitHub DB sync every 60 seconds
   setInterval(async () => {
-    if (!state || !ui.authUser) return;
+    if (!state) return;
+    if (!isOffline() && !cloudSync.isConnected()) {
+      syncFromGithubOnBackground({ silent: true }).catch(() => {});
+    }
+    if (!ui.authUser) return;
     if (!isEndOfDayBackupDue(state)) return;
     const method = state.backupSettings?.deliveryMethod || 'mailto';
     if ((method === 'webhook' && state.backupSettings?.webhookUrl) || (method === 'emailjs' && state.backupSettings?.emailJsServiceId)) {

@@ -91,8 +91,9 @@ function stripLocalOnlyFields(state) {
   return {
     ...shared,
     version: state?.version || 6,
+    isDemoSeed: Boolean(state?.isDemoSeed),
     updatedAt: state?.updatedAt || new Date().toISOString(),
-    revision: Number(state?.revision) || 1,
+    revision: Number.isFinite(Number(state?.revision)) ? Number(state.revision) : 1,
     syncQueue: [],
   };
 }
@@ -147,7 +148,7 @@ export function createCloudSyncController({ onRemoteState, onStatusChange } = {}
           lastSeenUpdatedAt = ts;
         }
         setStatus('connected');
-        return { ok: true, found: true, updatedAt: ts };
+        return { ok: true, found: true, updatedAt: ts, state: row.state };
       }
       setStatus('connected');
       return { ok: true, found: false };
@@ -280,7 +281,15 @@ export function createCloudSyncController({ onRemoteState, onStatusChange } = {}
     };
     setStatus('connecting');
     const pulled = await pullState();
-    if (pulled.ok && !pulled.found && localState) {
+    const remoteState = pulled.state;
+    const localIsReal = Boolean(localState && !localState.isDemoSeed);
+    const remoteIsSeed = Boolean(remoteState?.isDemoSeed);
+    const localNewerThanRemote =
+      localIsReal &&
+      remoteState &&
+      (remoteIsSeed ||
+        (String(localState.updatedAt || '') > String(remoteState.updatedAt || pulled.updatedAt || '')));
+    if (pulled.ok && ((!pulled.found && localState) || localNewerThanRemote)) {
       await pushStateNow(localState);
     }
     openRealtimeSocket();

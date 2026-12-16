@@ -20,6 +20,8 @@ import {
   enqueueOfflineAction,
   flushSyncQueue,
   addSupervisor,
+  updateSupervisor,
+  deleteSupervisor,
   addTeacher,
   updateTeacher,
   deleteTeacher,
@@ -72,6 +74,7 @@ import {
   buildDailyBackupEmailSummary,
   recordBackupLog,
   getLocalTodayDateStr,
+  shouldApplyRemoteState,
 } from '../js/backup.js';
 import fs from 'node:fs';
 
@@ -703,6 +706,40 @@ test('All 30 Juz use Surah-range names from Mushaf index while preserving openin
   assert.equal(juz30Surahs[0].num, 78);
   assert.equal(juz30Surahs[juz30Surahs.length - 1].num, 114);
 });
+
+test('Remote GitHub/Supabase sync reconciliation respects demo seeds and preserves supervisor renames/deletions permanently', () => {
+  const freshSeed = createSeedState();
+  assert.equal(freshSeed.isDemoSeed, true);
+  assert.equal(freshSeed.revision, 0);
+
+  const realRemote = createSeedState();
+  realRemote.isDemoSeed = false;
+  realRemote.revision = 3;
+  realRemote.updatedAt = '2026-06-01T10:00:00.000Z';
+
+  // Brand-new device with demo seed MUST adopt real remote state
+  assert.equal(shouldApplyRemoteState(freshSeed, realRemote), true);
+  // Real local state MUST NOT be overwritten by a demo seed file
+  assert.equal(shouldApplyRemoteState(realRemote, freshSeed), false);
+
+  const newerRemote = { ...realRemote, revision: 4, updatedAt: '2026-06-01T12:00:00.000Z' };
+  assert.equal(shouldApplyRemoteState(realRemote, newerRemote), true);
+  assert.equal(shouldApplyRemoteState(newerRemote, realRemote), false);
+
+  // Editing and deleting default supervisors survives normalizeState permanently
+  const edited = createSeedState();
+  edited.isDemoSeed = false;
+  updateSupervisor(edited, 'sup_954', { username: 'AliMain', password: '999', nameAr: 'علي الرئيسي' });
+  const delRes = deleteSupervisor(edited, 'sup_522');
+  assert.equal(delRes.ok, true);
+
+  const reloaded = normalizeState(JSON.parse(JSON.stringify(edited)));
+  assert.ok(reloaded.supervisors.some((s) => s.username === 'AliMain'));
+  assert.equal(reloaded.supervisors.some((s) => s.username === 'Ali954'), false);
+  assert.equal(reloaded.supervisors.some((s) => s.username === 'Ali522'), false);
+  assert.equal(reloaded.supervisors.some((s) => s.username === 'Ali999'), true);
+});
+
 
 
 

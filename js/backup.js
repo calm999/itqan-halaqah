@@ -193,39 +193,102 @@ export function clearGithubDbConfig() {
   } catch {}
 }
 
+export function shouldApplyRemoteState(localState, remoteState) {
+  if (!remoteState || !Array.isArray(remoteState.students)) return false;
+  if (!localState) return true;
+  const localIsSeed = Boolean(localState.isDemoSeed);
+  const remoteIsSeed = Boolean(remoteState.isDemoSeed);
+  if (remoteIsSeed && !localIsSeed) return false;
+  if (localIsSeed && !remoteIsSeed) return true;
+
+  const remoteTs = String(remoteState.updatedAt || remoteState.exportedAt || '');
+  const localTs = String(localState.updatedAt || localState.exportedAt || '');
+  if (remoteTs && localTs && remoteTs !== localTs) {
+    return remoteTs > localTs;
+  }
+  const remoteRev = Number(remoteState.revision) || 0;
+  const localRev = Number(localState.revision) || 0;
+  return remoteRev > localRev;
+}
+
+export async function loadDefaultCloudConfigFile(url = './data/cloud-config.json') {
+  try {
+    const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const cfg = await res.json();
+    if (cfg && cfg.enabled !== false && cfg.url && cfg.anonKey) {
+      return {
+        url: String(cfg.url).trim().replace(/\/+$/, ''),
+        anonKey: String(cfg.anonKey).trim(),
+        roomId: String(cfg.roomId || 'itqan_main').trim() || 'itqan_main',
+        enabled: true,
+      };
+    }
+  } catch {}
+  return null;
+}
+
 export async function pullStateFromGithub(cfg) {
-  const owner = String(cfg?.owner || '').trim();
-  const repo = String(cfg?.repo || '').trim();
+  const owner = String(cfg?.owner || 'calm999').trim();
+  const repo = String(cfg?.repo || 'itqan-halaqah').trim();
   const branch = String(cfg?.branch || 'main').trim() || 'main';
   const path = String(cfg?.path || 'data/itqan-db.json').replace(/^\/+/, '').trim();
   const token = String(cfg?.token || '').trim();
   if (!owner || !repo || !path) {
     return { ok: false, reason: 'missing_config' };
   }
-  const headers = { Accept: 'application/vnd.github+json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
 
-  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}?ref=${encodeURIComponent(branch)}`;
-  const res = await fetch(url, { headers });
-  if (res.status === 404) {
-    return { ok: true, found: false, sha: '' };
+  // When authenticated with a token, use GitHub Contents API (zero CDN delay, immediate read-after-write).
+  if (token) {
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+    };
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}?ref=${encodeURIComponent(branch)}&t=${Date.now()}`;
+    const res = await fetch(url, { headers, cache: 'no-store' });
+    if (res.status === 404) {
+      return { ok: true, found: false, sha: '' };
+    }
+    if (!res.ok) {
+      return { ok: false, reason: `HTTP ${res.status}`, status: res.status };
+    }
+    const data = await res.json();
+    const text = base64ToUtf8(data.content || '');
+    const parsed = JSON.parse(text);
+    if (!parsed || !Array.isArray(parsed.students)) {
+      return { ok: false, reason: 'invalid_schema' };
+    }
+    return {
+      ok: true,
+      found: true,
+      sha: data.sha || '',
+      updatedAt: parsed.updatedAt || parsed.exportedAt || '',
+      state: parsed,
+    };
   }
-  if (!res.ok) {
-    return { ok: false, reason: `HTTP ${res.status}`, status: res.status };
+
+  // Public read-only mode (no token required — works on every teacher/student phone & browser)
+  const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${path}?t=${Date.now()}`;
+  const candidates = [rawUrl, `./${path}?t=${Date.now()}`];
+  for (const candidateUrl of candidates) {
+    try {
+      const res = await fetch(candidateUrl, { cache: 'no-store' });
+      if (res.status === 404) continue;
+      if (!res.ok) continue;
+      const parsed = await res.json();
+      if (parsed && Array.isArray(parsed.students)) {
+        return {
+          ok: true,
+          found: true,
+          sha: '',
+          updatedAt: parsed.updatedAt || parsed.exportedAt || '',
+          state: parsed,
+          source: candidateUrl.startsWith('https://raw.') ? 'github-raw' : 'pages-static',
+        };
+      }
+    } catch {}
   }
-  const data = await res.json();
-  const text = base64ToUtf8(data.content || '');
-  const parsed = JSON.parse(text);
-  if (!parsed || !Array.isArray(parsed.students)) {
-    return { ok: false, reason: 'invalid_schema' };
-  }
-  return {
-    ok: true,
-    found: true,
-    sha: data.sha || '',
-    updatedAt: parsed.updatedAt || parsed.exportedAt || '',
-    state: parsed,
-  };
+  return { ok: true, found: false, sha: '' };
 }
 
 export async function pushStateToGithub(cfg, state) {
@@ -245,28 +308,36 @@ export async function pushStateToGithub(cfg, state) {
   };
   const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}`;
 
-  let existingSha = '';
-  try {
-    const headRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, { headers });
-    if (headRes.ok) {
-      const existing = await headRes.json();
-      existingSha = existing.sha || '';
-    }
-  } catch {}
+  const attemptPut = async () => {
+    let existingSha = '';
+    try {
+      const headRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}&t=${Date.now()}`, { headers, cache: 'no-store' });
+      if (headRes.ok) {
+        const existing = await headRes.json();
+        existingSha = existing.sha || '';
+      }
+    } catch {}
 
-  const contentJson = serializeDatabaseJson(state);
-  const body = {
-    message: `backup(db): save itqan-database (${getLocalTodayDateStr()}, rev ${state?.revision || 1})`,
-    content: utf8ToBase64(contentJson),
-    branch,
+    const contentJson = serializeDatabaseJson(state);
+    const body = {
+      message: `backup(db): save itqan-database (${getLocalTodayDateStr()}, rev ${state?.revision || 1})`,
+      content: utf8ToBase64(contentJson),
+      branch,
+    };
+    if (existingSha) body.sha = existingSha;
+
+    return fetch(apiUrl, {
+      method: 'PUT',
+      headers,
+      cache: 'no-store',
+      body: JSON.stringify(body),
+    });
   };
-  if (existingSha) body.sha = existingSha;
 
-  const res = await fetch(apiUrl, {
-    method: 'PUT',
-    headers,
-    body: JSON.stringify(body),
-  });
+  let res = await attemptPut();
+  if (res.status === 409) {
+    res = await attemptPut();
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     return { ok: false, reason: errText || `HTTP ${res.status}`, status: res.status };
@@ -276,7 +347,7 @@ export async function pushStateToGithub(cfg, state) {
     ok: true,
     sha: out?.content?.sha || '',
     commitUrl: out?.commit?.html_url || '',
-    updatedAt: new Date().toISOString(),
+    updatedAt: state?.updatedAt || new Date().toISOString(),
   };
 }
 

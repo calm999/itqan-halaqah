@@ -1,4 +1,4 @@
-const CACHE_NAME = 'itqan-halaqah-v10';
+const CACHE_NAME = 'itqan-halaqah-v11';
 const ASSETS = [
   './',
   './index.html',
@@ -37,8 +37,15 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Never intercept Supabase cloud sync API or cross-origin audio streams
-  if (url.origin !== self.location.origin || url.pathname.includes('/audio/')) return;
+  // Never intercept Supabase/GitHub APIs, cross-origin audio streams, or live DB/config JSON files
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.includes('/audio/') ||
+    url.pathname.includes('/data/itqan-db.json') ||
+    url.pathname.includes('/data/cloud-config.json')
+  ) {
+    return;
+  }
 
   const isHeavyStaticAsset = url.pathname.includes('/data/quran-pages.json') || url.pathname.includes('/icons/');
   if (isHeavyStaticAsset) {

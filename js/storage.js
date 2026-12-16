@@ -342,8 +342,9 @@ export function createSeedState() {
 
   return {
     version: 6,
-    updatedAt: nowIso,
-    revision: 1,
+    isDemoSeed: true,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    revision: 0,
     supervisor: { ...DEFAULT_SUPERVISOR },
     supervisors,
     teachers,
@@ -428,9 +429,13 @@ export function normalizeState(state) {
       email: s.email || '',
       whatsapp: s.whatsapp || '',
     }));
-    for (const defSup of DEFAULT_SUPERVISORS) {
-      if (!state.supervisors.some((x) => String(x.username || '').trim().toLowerCase() === defSup.username.toLowerCase())) {
-        state.supervisors.push({ ...defSup, regions: [...defSup.regions] });
+    const hadLegacyVersion = Number(state.version || 0) < 5;
+    const hasTopSup = state.supervisors.some((x) => Number(x.level || 1) === 1);
+    if (hadLegacyVersion || !hasTopSup) {
+      for (const defSup of DEFAULT_SUPERVISORS) {
+        if (!state.supervisors.some((x) => String(x.username || '').trim().toLowerCase() === defSup.username.toLowerCase())) {
+          state.supervisors.push({ ...defSup, regions: [...defSup.regions] });
+        }
       }
     }
   }
@@ -544,8 +549,9 @@ export function normalizeState(state) {
     ...(state.backupSettings && typeof state.backupSettings === 'object' ? state.backupSettings : {}),
   };
   state.backupLogs = Array.isArray(state.backupLogs) ? state.backupLogs : [];
+  state.isDemoSeed = Boolean(state.isDemoSeed);
   state.updatedAt = state.updatedAt || state.lastSyncedAt || new Date().toISOString();
-  state.revision = Number(state.revision) || 1;
+  state.revision = Number.isFinite(Number(state.revision)) ? Number(state.revision) : 1;
   state.version = 6;
   return state;
 }
@@ -1415,16 +1421,22 @@ export async function loadState() {
   } catch {}
 
   const seed = createSeedState();
-  await saveState(seed);
+  await saveState(seed, { preserveMeta: true });
   return seed;
 }
 
-export async function saveState(state) {
+export async function saveState(state, { preserveMeta = false } = {}) {
   if (!state) return;
   const nowIso = new Date().toISOString();
   const todayKey = nowIso.slice(0, 10);
-  state.updatedAt = nowIso;
-  state.revision = (Number(state.revision) || 0) + 1;
+  if (!preserveMeta) {
+    state.isDemoSeed = false;
+    state.updatedAt = nowIso;
+    state.revision = (Number(state.revision) || 0) + 1;
+  } else {
+    state.updatedAt = state.updatedAt || nowIso;
+    state.revision = Number.isFinite(Number(state.revision)) ? Number(state.revision) : 0;
+  }
   state.version = 6;
 
   let jsonStr = '';
