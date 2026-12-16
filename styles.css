@@ -1,3 +1,19 @@
+@font-face {
+  font-family: 'Amiri Quran';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/AmiriQuran-Arabic.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Scheherazade New';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/ScheherazadeNew-Arabic.woff2') format('woff2');
+}
+
 :root, [data-theme="emerald"] {
   --bg: #f6f4ee;
   --surface: #ffffff;
@@ -191,12 +207,21 @@
   color: #0b5a46;
   border-color: #fff;
 }
-.mushaf-bismillah { text-align: center; font-size: 20px; margin: 8px 0 14px; color: var(--text); }
+.mushaf-bismillah {
+  text-align: center;
+  font-size: 22px;
+  margin: 8px 0 14px;
+  color: var(--text);
+  font-family: 'Amiri Quran', 'Scheherazade New', 'Amiri', 'Traditional Arabic', serif;
+  line-height: 2.1;
+}
 .mushaf-text {
   direction: rtl;
   text-align: justify;
-  line-height: 2.25;
-  font-family: 'Amiri', 'Scheherazade New', 'Traditional Arabic', 'Geeza Pro', 'Noto Naskh Arabic', serif;
+  line-height: 2.4;
+  font-family: 'Amiri Quran', 'Scheherazade New', 'Amiri', 'Traditional Arabic', 'Geeza Pro', 'Noto Naskh Arabic', serif;
+  font-feature-settings: "liga" 1, "mark" 1, "mkmk" 1;
+  text-rendering: optimizeLegibility;
 }
 .ayah-span {
   cursor: pointer;

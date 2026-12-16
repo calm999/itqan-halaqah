@@ -1,9 +1,11 @@
-const CACHE_NAME = 'itqan-halaqah-v13';
+const CACHE_NAME = 'itqan-halaqah-v14';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=13',
+  './styles.css?v=14',
   './manifest.json',
+  './fonts/AmiriQuran-Arabic.woff2',
+  './fonts/ScheherazadeNew-Arabic.woff2',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
@@ -16,7 +18,7 @@ const ASSETS = [
   './js/mushaf.js',
   './js/cloud-sync.js',
   './js/backup.js',
-  './js/app.js?v=13',
+  './js/app.js?v=14',
 ];
 
 self.addEventListener('install', (event) => {
@@ -50,7 +52,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isHeavyStaticAsset = url.pathname.includes('/data/quran-pages.json') || url.pathname.includes('/icons/');
+  const isHeavyStaticAsset =
+    url.pathname.includes('/data/quran-pages.json') ||
+    url.pathname.includes('/icons/') ||
+    url.pathname.includes('/fonts/');
   if (isHeavyStaticAsset) {
     event.respondWith(
       caches.match(req).then((cached) =>

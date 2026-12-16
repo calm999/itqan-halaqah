@@ -121,7 +121,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v13';
+const APP_VERSION = 'v14';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -1425,7 +1425,7 @@ function renderMushafPageBlock(pageNum, optionsOrInteractive = false) {
     }
 
     for (const [surahNum, ayahNum, rawText] of group.ayahs) {
-      let cleanText = rawText;
+      let cleanText = String(rawText || '').replace(/^\uFEFF/, '');
       if (ayahNum === 1 && surahNum !== 1 && surahNum !== 9) {
         cleanText = cleanText.replace(/^بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ\s*/, '');
       }
@@ -1633,7 +1633,7 @@ function renderMushafView() {
                             .map(
                               (r) => `
                             <button type="button" class="btn btn-sm" style="justify-content:space-between; text-align:start; white-space:normal;" data-mushaf-nav="${r.page}" data-nav-surface="mushaf">
-                              <span style="font-family: serif; font-size: 15px;">${escapeHtml(r.text.slice(0, 110))}${r.text.length > 110 ? '…' : ''}</span>
+                              <span style="font-family: 'Amiri Quran', 'Scheherazade New', serif; font-size: 16px; line-height: 2;">${escapeHtml(r.text.slice(0, 110))}${r.text.length > 110 ? '…' : ''}</span>
                               <span class="badge badge-good">${escapeHtml(getSurahName(r.surahNum))} : ${r.ayahNum} (ص ${r.page})</span>
                             </button>
                           `
