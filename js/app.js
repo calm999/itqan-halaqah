@@ -121,7 +121,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v14';
+const APP_VERSION = 'v15';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -1921,28 +1921,33 @@ function renderTeacherView() {
                                           const isSelectedInLogger = log.studentId === st.id;
                                           const stErrCount = getStudentMistakePages(st).reduce((s, g) => s + g.count, 0);
                                           return `
-                                            <div class="att-row" style="${isSelectedInLogger && canEditCircle ? 'border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary);' : ''}">
-                                              <div style="min-width:0;">
+                                            <div class="att-row" style="${isSelectedInLogger && canEditCircle ? 'border-color: var(--primary); box-shadow: 0 0 0 2px rgba(15, 110, 86, 0.22);' : ''}">
+                                              <div class="att-header">
                                                 <div class="att-name" title="${escapeHtml(getStudentName(st))}">${escapeHtml(getStudentName(st))}</div>
-                                                <div class="muted" style="font-size:11.5px;">
-                                                  ${escapeHtml(t(ui.lang, 'juzLabel'))} ${an.activeJuz.num} · ${an.overallMasteryScore}%
-                                                  ${st.lastRecitationPage > 0 ? ` · 📖 ص ${st.lastRecitationPage}` : ''}
-                                                  ${stErrCount > 0 ? ` · <span style="color:var(--danger); font-weight:700;">⚠ ${stErrCount}</span>` : ''}
-                                                </div>
+                                                ${
+                                                  canEditCircle
+                                                    ? `<button class="att-btn att-${status}" data-att-student="${st.id}" type="button">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</button>`
+                                                    : `<span class="att-btn att-${status}">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</span>`
+                                                }
+                                              </div>
+                                              <div class="att-meta">
+                                                <span>${escapeHtml(t(ui.lang, 'juzLabel'))} ${an.activeJuz.num}</span>
+                                                <span>· ${an.overallMasteryScore}%</span>
+                                                ${st.lastRecitationPage > 0 ? `<span>· 📖 ص ${st.lastRecitationPage}</span>` : ''}
+                                                ${stErrCount > 0 ? `<span style="color:var(--danger); font-weight:700;">· ⚠ ${stErrCount}</span>` : ''}
                                               </div>
                                               ${
                                                 canEditCircle
-                                                  ? `<div class="row-wrap" style="gap:4px; flex-shrink:0;">
-                                                       <button class="btn btn-sm ${isSelectedInLogger ? 'btn-primary' : ''}" data-followup-student="${st.id}" type="button">${escapeHtml(t(ui.lang, 'followUpBtn'))}</button>
-                                                       <button class="att-btn att-${status}" data-att-student="${st.id}" type="button">${escapeHtml(t(ui.lang, `attendanceStatus.${status}`))}</button>
-                                                       <select class="select" style="width:auto; padding:3px 6px; font-size:11px; min-height:30px;" title="${escapeHtml(t(ui.lang, 'moveSubgroupLabel'))}" data-move-subgroup-student="${st.id}">
+                                                  ? `<div class="att-actions">
+                                                       <button class="btn btn-sm att-followup-btn ${isSelectedInLogger ? 'btn-primary' : ''}" data-followup-student="${st.id}" type="button">${escapeHtml(t(ui.lang, 'followUpBtn'))}</button>
+                                                       <select class="select" style="width:auto; max-width:130px; padding:4px 8px; font-size:11.5px; min-height:32px;" title="${escapeHtml(t(ui.lang, 'moveSubgroupLabel'))}" data-move-subgroup-student="${st.id}">
                                                          ${STAGES.map((opt) => `<option value="${opt.id}" ${(st.stage || 'primary') === opt.id ? 'selected' : ''}>${escapeHtml(stageText(opt.id))}</option>`).join('')}
                                                        </select>
                                                        <button type="button" class="btn btn-sm" data-send-report-student="${st.id}" title="${escapeHtml(t(ui.lang, 'sendReportBtn'))}">📤</button>
                                                      </div>`
-                                                  : `<div class="row-wrap" style="gap:4px;">
-                                                       <button type="button" class="btn btn-sm" data-goto-student="${st.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
-                                                       <button type="button" class="btn btn-sm" data-goto-parent="${st.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
+                                                  : `<div class="att-actions">
+                                                       <button type="button" class="btn btn-sm att-followup-btn" data-goto-student="${st.id}">${escapeHtml(t(ui.lang, 'viewMap'))}</button>
+                                                       <button type="button" class="btn btn-sm att-followup-btn" data-goto-parent="${st.id}">${escapeHtml(t(ui.lang, 'openParentCard'))}</button>
                                                      </div>`
                                               }
                                             </div>
