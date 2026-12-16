@@ -160,6 +160,34 @@ function base64ToUtf8(b64) {
   return new TextDecoder().decode(bytes);
 }
 
+export function sanitizeGithubDbConfig(cfg) {
+  const rawOwner = String(cfg?.owner || 'calm999').trim().replace(/^https?:\/\/github\.com\//i, '').split('/')[0].trim() || 'calm999';
+  let rawRepo = String(cfg?.repo || 'itqan-halaqah').trim().replace(/^https?:\/\/github\.com\//i, '');
+  if (rawRepo.includes('/')) {
+    const parts = rawRepo.split('/').map((x) => x.trim()).filter(Boolean);
+    if (parts.length >= 2 && parts[0].toLowerCase() === rawOwner.toLowerCase()) {
+      rawRepo = parts[1];
+    } else if (parts.length >= 1) {
+      rawRepo = parts[0];
+    }
+  }
+  const cleanRepo = rawRepo.replace(/\.git$/i, '').trim() || 'itqan-halaqah';
+  const cleanBranch = String(cfg?.branch || 'main').trim() || 'main';
+  const cleanPath = String(cfg?.path || 'data/itqan-db.json').replace(/^\/+/, '').trim() || 'data/itqan-db.json';
+  const cleanToken = String(cfg?.token || '')
+    .trim()
+    .replace(/^[("'<\s]+|[)"'>\s]+$/g, '')
+    .replace(/\s+/g, '');
+  return {
+    owner: rawOwner,
+    repo: cleanRepo,
+    branch: cleanBranch,
+    path: cleanPath,
+    token: cleanToken,
+    autoPush: Boolean(cfg?.autoPush),
+  };
+}
+
 export function loadGithubDbConfig() {
   const defaults = {
     owner: 'calm999',
@@ -173,14 +201,14 @@ export function loadGithubDbConfig() {
     const raw = localStorage.getItem(GITHUB_DB_CONFIG_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
-    return { ...defaults, ...(parsed || {}) };
+    return sanitizeGithubDbConfig({ ...defaults, ...(parsed || {}) });
   } catch {
     return defaults;
   }
 }
 
 export function saveGithubDbConfig(cfg) {
-  const merged = { ...loadGithubDbConfig(), ...(cfg || {}) };
+  const merged = sanitizeGithubDbConfig({ ...loadGithubDbConfig(), ...(cfg || {}) });
   try {
     localStorage.setItem(GITHUB_DB_CONFIG_KEY, JSON.stringify(merged));
   } catch {}
@@ -229,11 +257,7 @@ export async function loadDefaultCloudConfigFile(url = './data/cloud-config.json
 }
 
 export async function pullStateFromGithub(cfg) {
-  const owner = String(cfg?.owner || 'calm999').trim();
-  const repo = String(cfg?.repo || 'itqan-halaqah').trim();
-  const branch = String(cfg?.branch || 'main').trim() || 'main';
-  const path = String(cfg?.path || 'data/itqan-db.json').replace(/^\/+/, '').trim();
-  const token = String(cfg?.token || '').trim();
+  const { owner, repo, branch, path, token } = sanitizeGithubDbConfig(cfg);
   if (!owner || !repo || !path) {
     return { ok: false, reason: 'missing_config' };
   }
@@ -292,11 +316,7 @@ export async function pullStateFromGithub(cfg) {
 }
 
 export async function pushStateToGithub(cfg, state) {
-  const owner = String(cfg?.owner || '').trim();
-  const repo = String(cfg?.repo || '').trim();
-  const branch = String(cfg?.branch || 'main').trim() || 'main';
-  const path = String(cfg?.path || 'data/itqan-db.json').replace(/^\/+/, '').trim();
-  const token = String(cfg?.token || '').trim();
+  const { owner, repo, branch, path, token } = sanitizeGithubDbConfig(cfg);
   if (!owner || !repo || !path || !token) {
     return { ok: false, reason: 'missing_token_or_repo' };
   }

@@ -121,7 +121,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v12';
+const APP_VERSION = 'v13';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -3874,7 +3874,7 @@ function renderModals() {
                 </div>
                 <div class="form-field">
                   <label for="gh-db-token">${escapeHtml(t(ui.lang, 'githubTokenLabel'))}</label>
-                  <input id="gh-db-token" type="password" class="input" dir="ltr" placeholder="github_pat_..." value="${escapeHtml(gh.token || '')}" />
+                  <input id="gh-db-token" type="password" autocomplete="new-password" spellcheck="false" class="input" dir="ltr" placeholder="github_pat_..." value="${escapeHtml(gh.token || '')}" />
                 </div>
               </div>
               <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; cursor:pointer;">
