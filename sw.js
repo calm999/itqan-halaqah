@@ -1,8 +1,8 @@
-const CACHE_NAME = 'itqan-halaqah-v11';
+const CACHE_NAME = 'itqan-halaqah-v12';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
+  './styles.css?v=12',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -16,12 +16,15 @@ const ASSETS = [
   './js/mushaf.js',
   './js/cloud-sync.js',
   './js/backup.js',
-  './js/app.js',
+  './js/app.js?v=12',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(ASSETS.map((u) => new Request(u, { cache: 'no-cache' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -64,9 +67,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML/JS/CSS/manifest so deployed version updates apply immediately on refresh
+  // Network-first with HTTP revalidation so GitHub Pages 10-min max-age never traps mobile browsers on old versions
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((resp) => {
         if (resp && resp.status === 200 && resp.type === 'basic') {
           const clone = resp.clone();

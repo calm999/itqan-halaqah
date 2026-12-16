@@ -121,7 +121,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v11';
+const APP_VERSION = 'v12';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -823,7 +823,10 @@ function renderLoginScreen() {
     <div class="login-wrap">
       <div class="row-wrap" style="justify-content: space-between; margin-bottom: 12px;">
         ${renderThemeSwatches()}
-        <button class="btn btn-gold btn-sm" id="lang-toggle-btn" type="button">${escapeHtml(t(ui.lang, 'langToggle'))}</button>
+        <div class="row-wrap" style="gap: 6px;">
+          <button class="btn btn-sm" id="force-update-app-btn" type="button" title="Force refresh latest version">🔄 ${ui.lang === 'ar' ? 'تحديث' : 'Update'}</button>
+          <button class="btn btn-gold btn-sm" id="lang-toggle-btn" type="button">${escapeHtml(t(ui.lang, 'langToggle'))}</button>
+        </div>
       </div>
 
       <div class="card" style="padding: 0; overflow: hidden;">
@@ -963,6 +966,7 @@ function renderHeader() {
             ? `<button class="btn btn-primary btn-sm" id="sync-now-btn" type="button">${escapeHtml(t(ui.lang, 'syncNow'))} (${pendingCount})</button>`
             : ''
         }
+        <button class="btn btn-sm" id="force-update-app-btn" type="button" title="Force refresh latest version">🔄 ${ui.lang === 'ar' ? 'تحديث' : 'Update'}</button>
         <button class="btn btn-gold btn-sm" id="lang-toggle-btn" type="button">${escapeHtml(t(ui.lang, 'langToggle'))}</button>
         <button class="btn btn-sm" id="logout-btn" type="button" style="color: var(--danger);">${escapeHtml(t(ui.lang, 'logoutBtn'))}</button>
       </div>
@@ -4010,6 +4014,21 @@ function bindEvents() {
     render();
   });
 
+  document.getElementById('force-update-app-btn')?.addEventListener('click', async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+      }
+      if (typeof caches !== 'undefined' && caches.keys) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+      }
+    } catch {}
+    const cleanUrl = `${window.location.origin}${window.location.pathname}?v=${Date.now()}${window.location.hash || ''}`;
+    window.location.replace(cleanUrl);
+  });
+
   document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.theme = btn.dataset.themePick;
@@ -5529,7 +5548,7 @@ async function init() {
       }
     });
     navigator.serviceWorker
-      .register('./sw.js')
+      .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => { try { reg.update(); } catch {} })
       .catch(() => {});
   }
