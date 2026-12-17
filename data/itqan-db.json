@@ -1442,14 +1442,24 @@
     "emailJsServiceId": "",
     "emailJsTemplateId": "",
     "emailJsPublicKey": "",
-    "lastBackupDate": "",
-    "lastBackupSentAt": "",
-    "lastBackupStatus": "",
+    "lastBackupDate": "2026-12-17",
+    "lastBackupSentAt": "2026-12-17T17:58:39.504Z",
+    "lastBackupStatus": "sent",
     "lastGithubCommitAt": "2026-12-17T14:37:45.183Z"
   },
-  "backupLogs": [],
-  "updatedAt": "2026-12-17T14:37:45.183Z",
-  "revision": 9,
+  "backupLogs": [
+    {
+      "id": "bak_1797530319504_ef8",
+      "date": "2026-12-17",
+      "sentAt": "2026-12-17T17:58:39.504Z",
+      "method": "mailto",
+      "recipientEmail": "ah.ab2002@gmail.com",
+      "status": "sent",
+      "details": "8 st · 27 sess"
+    }
+  ],
+  "updatedAt": "2026-12-17T17:58:39.504Z",
+  "revision": 10,
   "isDemoSeed": false,
   "userCategories": {
     "superior": {
@@ -1493,5 +1503,5 @@
       "bgColor": "#ccfbf1"
     }
   },
-  "exportedAt": "2026-12-17T14:37:46.522Z"
+  "exportedAt": "2026-12-17T17:58:41.152Z"
 }
