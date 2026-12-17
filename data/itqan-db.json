@@ -18,7 +18,18 @@
       "password": "123",
       "level": 3,
       "email": "",
-      "whatsapp": ""
+      "whatsapp": "",
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "t2",
@@ -29,7 +40,18 @@
       "password": "123",
       "level": 3,
       "email": "",
-      "whatsapp": ""
+      "whatsapp": "",
+      "active": false,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "t3",
@@ -40,7 +62,18 @@
       "password": "124",
       "level": 3,
       "email": "",
-      "whatsapp": ""
+      "whatsapp": "",
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "t4",
@@ -51,7 +84,18 @@
       "password": "125",
       "level": 3,
       "email": "",
-      "whatsapp": ""
+      "whatsapp": "",
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "t5",
@@ -62,7 +106,18 @@
       "password": "123",
       "level": 3,
       "email": "",
-      "whatsapp": ""
+      "whatsapp": "",
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "t_auto_1796908645170_2",
@@ -73,7 +128,18 @@
       "password": "123",
       "level": 3,
       "email": "",
-      "whatsapp": ""
+      "whatsapp": "",
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     }
   ],
   "circles": [
@@ -170,7 +236,18 @@
       "parentWhatsapp": "",
       "lastRecitationPage": 489,
       "lastRecitationSurah": 42,
-      "mushafMistakes": {}
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "st2",
@@ -196,7 +273,18 @@
       "parentWhatsapp": "",
       "lastRecitationPage": 73,
       "lastRecitationSurah": 3,
-      "mushafMistakes": {}
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "st3",
@@ -217,7 +305,18 @@
       "parentWhatsapp": "",
       "lastRecitationPage": 567,
       "lastRecitationSurah": 69,
-      "mushafMistakes": {}
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "st4",
@@ -239,7 +338,18 @@
       "parentWhatsapp": "",
       "lastRecitationPage": 552,
       "lastRecitationSurah": 61,
-      "mushafMistakes": {}
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "st5",
@@ -260,7 +370,18 @@
       "parentWhatsapp": "",
       "lastRecitationPage": 592,
       "lastRecitationSurah": 87,
-      "mushafMistakes": {}
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "st6",
@@ -281,7 +402,18 @@
       "parentWhatsapp": "",
       "lastRecitationPage": 0,
       "lastRecitationSurah": 0,
-      "mushafMistakes": {}
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "st7",
@@ -324,6 +456,17 @@
             "sessionId": "sess_1797429442396_95k6"
           }
         }
+      },
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
       }
     },
     {
@@ -345,7 +488,18 @@
       "parentWhatsapp": "",
       "lastRecitationPage": 0,
       "lastRecitationSurah": 0,
-      "mushafMistakes": {}
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     }
   ],
   "sessions": [
@@ -1158,6 +1312,36 @@
   "lastSyncedAt": "2026-12-10T13:17:13.480Z",
   "supervisors": [
     {
+      "id": "sup_ahmad999",
+      "role": "supervisor",
+      "level": 0,
+      "isSuperior": true,
+      "username": "ahmad999",
+      "password": "999",
+      "nameAr": "أحمد 999 (المشرف الأعلى / المطور)",
+      "nameEn": "Ahmad999 (Superior Admin / Developer)",
+      "regions": [
+        "north",
+        "west",
+        "south",
+        "east",
+        "center"
+      ],
+      "email": "ahmad999@itqan.org",
+      "whatsapp": "+966500000999",
+      "active": true,
+      "permissions": {
+        "canManageUsers": true,
+        "canManageCircles": true,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": true,
+        "canSendReports": true,
+        "canManageArchive": true,
+        "canAccessDevTools": true
+      }
+    },
+    {
       "id": "sup_954",
       "role": "supervisor",
       "level": 2,
@@ -1171,7 +1355,19 @@
         "south"
       ],
       "email": "ali954@itqan.org",
-      "whatsapp": "+966500000954"
+      "whatsapp": "+966500000954",
+      "isSuperior": false,
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": true,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": true,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "sup_522",
@@ -1189,7 +1385,19 @@
         "center"
       ],
       "email": "ali522@itqan.org",
-      "whatsapp": "+966500000522"
+      "whatsapp": "+966500000522",
+      "isSuperior": false,
+      "active": true,
+      "permissions": {
+        "canManageUsers": true,
+        "canManageCircles": true,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": true,
+        "canSendReports": true,
+        "canManageArchive": true,
+        "canAccessDevTools": false
+      }
     },
     {
       "id": "sup_999",
@@ -1207,7 +1415,19 @@
         "center"
       ],
       "email": "ali999@itqan.org",
-      "whatsapp": "+966500000999"
+      "whatsapp": "+966500000999",
+      "isSuperior": false,
+      "active": true,
+      "permissions": {
+        "canManageUsers": true,
+        "canManageCircles": true,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": true,
+        "canSendReports": true,
+        "canManageArchive": true,
+        "canAccessDevTools": false
+      }
     }
   ],
   "exams": [],
@@ -1225,11 +1445,53 @@
     "lastBackupDate": "",
     "lastBackupSentAt": "",
     "lastBackupStatus": "",
-    "lastGithubCommitAt": ""
+    "lastGithubCommitAt": "2026-12-16T13:57:22.396Z"
   },
   "backupLogs": [],
-  "updatedAt": "2026-12-16T13:57:22.396Z",
-  "revision": 6,
+  "updatedAt": "2026-12-17T14:37:33.792Z",
+  "revision": 7,
   "isDemoSeed": false,
-  "exportedAt": "2026-12-16T14:25:09.611Z"
+  "userCategories": {
+    "superior": {
+      "id": "superior",
+      "level": 0,
+      "labelAr": "المستوى 0 · المشرف الأعلى (المطور)",
+      "labelEn": "Level 0 · Superior Admin (Developer)",
+      "color": "#6d28d9",
+      "bgColor": "#f3e8ff"
+    },
+    "top_supervisor": {
+      "id": "top_supervisor",
+      "level": 1,
+      "labelAr": "المستوى 1 · مشرف عام",
+      "labelEn": "Level 1 · Top Supervisor",
+      "color": "#0f6e56",
+      "bgColor": "#e2f5ee"
+    },
+    "regional_supervisor": {
+      "id": "regional_supervisor",
+      "level": 2,
+      "labelAr": "المستوى 2 · مشرف منطقة",
+      "labelEn": "Level 2 · Regional Supervisor",
+      "color": "#1d4ed8",
+      "bgColor": "#e0f2fe"
+    },
+    "teacher": {
+      "id": "teacher",
+      "level": 3,
+      "labelAr": "المستوى 3 · معلم حلقة",
+      "labelEn": "Level 3 · Circle Teacher",
+      "color": "#b45309",
+      "bgColor": "#fef3c7"
+    },
+    "student": {
+      "id": "student",
+      "level": 4,
+      "labelAr": "المستوى 4 · طالب",
+      "labelEn": "Level 4 · Student",
+      "color": "#0f766e",
+      "bgColor": "#ccfbf1"
+    }
+  },
+  "exportedAt": "2026-12-17T14:37:35.372Z"
 }
