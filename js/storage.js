@@ -23,6 +23,174 @@ export const REGIONS = Object.freeze([
 
 export const ALL_REGION_IDS = REGIONS.map((r) => r.id);
 
+export const PERMISSION_KEYS = Object.freeze([
+  'canManageUsers',
+  'canManageCircles',
+  'canEditProgress',
+  'canManageExams',
+  'canExportImport',
+  'canSendReports',
+  'canManageArchive',
+  'canAccessDevTools',
+]);
+
+export const USER_CATEGORY_ORDER = Object.freeze([
+  'superior',
+  'top_supervisor',
+  'regional_supervisor',
+  'teacher',
+  'student',
+]);
+
+export const DEFAULT_USER_CATEGORIES = Object.freeze({
+  superior: Object.freeze({
+    id: 'superior',
+    level: 0,
+    labelAr: 'المستوى 0 · المشرف الأعلى (المطور)',
+    labelEn: 'Level 0 · Superior Admin (Developer)',
+    color: '#6d28d9',
+    bgColor: '#f3e8ff',
+  }),
+  top_supervisor: Object.freeze({
+    id: 'top_supervisor',
+    level: 1,
+    labelAr: 'المستوى 1 · مشرف عام',
+    labelEn: 'Level 1 · Top Supervisor',
+    color: '#0f6e56',
+    bgColor: '#e2f5ee',
+  }),
+  regional_supervisor: Object.freeze({
+    id: 'regional_supervisor',
+    level: 2,
+    labelAr: 'المستوى 2 · مشرف منطقة',
+    labelEn: 'Level 2 · Regional Supervisor',
+    color: '#1d4ed8',
+    bgColor: '#e0f2fe',
+  }),
+  teacher: Object.freeze({
+    id: 'teacher',
+    level: 3,
+    labelAr: 'المستوى 3 · معلم حلقة',
+    labelEn: 'Level 3 · Circle Teacher',
+    color: '#b45309',
+    bgColor: '#fef3c7',
+  }),
+  student: Object.freeze({
+    id: 'student',
+    level: 4,
+    labelAr: 'المستوى 4 · طالب',
+    labelEn: 'Level 4 · Student',
+    color: '#0f766e',
+    bgColor: '#ccfbf1',
+  }),
+});
+
+export function getDefaultPermissionsForCategory(catId) {
+  if (catId === 'superior') {
+    return {
+      canManageUsers: true,
+      canManageCircles: true,
+      canEditProgress: true,
+      canManageExams: true,
+      canExportImport: true,
+      canSendReports: true,
+      canManageArchive: true,
+      canAccessDevTools: true,
+    };
+  }
+  if (catId === 'top_supervisor') {
+    return {
+      canManageUsers: true,
+      canManageCircles: true,
+      canEditProgress: true,
+      canManageExams: true,
+      canExportImport: true,
+      canSendReports: true,
+      canManageArchive: true,
+      canAccessDevTools: false,
+    };
+  }
+  if (catId === 'regional_supervisor') {
+    return {
+      canManageUsers: false,
+      canManageCircles: true,
+      canEditProgress: true,
+      canManageExams: true,
+      canExportImport: true,
+      canSendReports: true,
+      canManageArchive: false,
+      canAccessDevTools: false,
+    };
+  }
+  if (catId === 'teacher') {
+    return {
+      canManageUsers: false,
+      canManageCircles: false,
+      canEditProgress: true,
+      canManageExams: true,
+      canExportImport: false,
+      canSendReports: true,
+      canManageArchive: false,
+      canAccessDevTools: false,
+    };
+  }
+  return {
+    canManageUsers: false,
+    canManageCircles: false,
+    canEditProgress: false,
+    canManageExams: false,
+    canExportImport: false,
+    canSendReports: false,
+    canManageArchive: false,
+    canAccessDevTools: false,
+  };
+}
+
+export function normalizeUserPermissions(perms, catId) {
+  const defaults = getDefaultPermissionsForCategory(catId);
+  const src = perms && typeof perms === 'object' ? perms : {};
+  const out = {};
+  for (const key of PERMISSION_KEYS) {
+    out[key] = typeof src[key] === 'boolean' ? src[key] : defaults[key];
+  }
+  // Strict lock: ONLY Level 0 Superior user may ever hold developer/code access
+  out.canAccessDevTools = catId === 'superior';
+  return out;
+}
+
+export function normalizeUserCategories(rawCategories) {
+  const src = rawCategories && typeof rawCategories === 'object' ? rawCategories : {};
+  const out = {};
+  for (const catId of USER_CATEGORY_ORDER) {
+    const def = DEFAULT_USER_CATEGORIES[catId];
+    const custom = src[catId] && typeof src[catId] === 'object' ? src[catId] : {};
+    out[catId] = {
+      id: def.id,
+      level: def.level,
+      labelAr: String(custom.labelAr || def.labelAr).trim() || def.labelAr,
+      labelEn: String(custom.labelEn || def.labelEn).trim() || def.labelEn,
+      color: /^#[0-9a-fA-F]{6}$/.test(String(custom.color || '').trim()) ? String(custom.color).trim() : def.color,
+      bgColor: /^#[0-9a-fA-F]{6}$/.test(String(custom.bgColor || '').trim()) ? String(custom.bgColor).trim() : def.bgColor,
+    };
+  }
+  return out;
+}
+
+export const DEFAULT_SUPERIOR_USER = Object.freeze({
+  id: 'sup_ahmad999',
+  role: 'supervisor',
+  level: 0,
+  isSuperior: true,
+  username: 'ahmad999',
+  password: '999',
+  nameAr: 'أحمد 999 (المشرف الأعلى / المطور)',
+  nameEn: 'Ahmad999 (Superior Admin / Developer)',
+  regions: [...ALL_REGION_IDS],
+  email: 'ahmad999@itqan.org',
+  whatsapp: '+966500000999',
+  active: true,
+});
+
 export const DEFAULT_SUPERVISORS = Object.freeze([
   {
     id: 'sup_954',
@@ -35,6 +203,7 @@ export const DEFAULT_SUPERVISORS = Object.freeze([
     regions: [...ALL_REGION_IDS],
     email: 'ali954@itqan.org',
     whatsapp: '+966500000954',
+    active: true,
   },
   {
     id: 'sup_522',
@@ -47,6 +216,7 @@ export const DEFAULT_SUPERVISORS = Object.freeze([
     regions: [...ALL_REGION_IDS],
     email: 'ali522@itqan.org',
     whatsapp: '+966500000522',
+    active: true,
   },
   {
     id: 'sup_999',
@@ -59,6 +229,7 @@ export const DEFAULT_SUPERVISORS = Object.freeze([
     regions: [...ALL_REGION_IDS],
     email: 'ali999@itqan.org',
     whatsapp: '+966500000999',
+    active: true,
   },
 ]);
 
@@ -102,7 +273,19 @@ export function buildMailtoUrl(email, subject, body) {
 }
 
 export function createSeedState() {
-  const supervisors = DEFAULT_SUPERVISORS.map((s) => ({ ...s, regions: [...s.regions] }));
+  const supervisors = [
+    {
+      ...DEFAULT_SUPERIOR_USER,
+      regions: [...ALL_REGION_IDS],
+      permissions: getDefaultPermissionsForCategory('superior'),
+    },
+    ...DEFAULT_SUPERVISORS.map((s) => ({
+      ...s,
+      regions: [...s.regions],
+      active: true,
+      permissions: getDefaultPermissionsForCategory('top_supervisor'),
+    })),
+  ];
 
   const teachers = [
     {
@@ -347,6 +530,7 @@ export function createSeedState() {
     revision: 0,
     supervisor: { ...DEFAULT_SUPERVISOR },
     supervisors,
+    userCategories: normalizeUserCategories(),
     teachers,
     circles,
     students,
@@ -411,30 +595,56 @@ function normalizeStudentMistakesMap(rawMap) {
 }
 
 /**
- * Migrates older persisted v1..v5 state cleanly into v6 (student Mushaf page/mistakes, session ayahErrors, backupSettings).
+ * Migrates older persisted v1..v5 state cleanly into v6 (Superior user ahmad999, userCategories, permissions, student Mushaf page/mistakes, backupSettings).
  */
 export function normalizeState(state) {
   if (!state) return createSeedState();
   state.supervisor = state.supervisor || { ...DEFAULT_SUPERVISOR };
+  state.userCategories = normalizeUserCategories(state.userCategories);
 
-  // Ensure the 3 primary Level 1 Top Supervisors (Ali954, Ali522, Ali999) exist
+  // Ensure supervisors list, Level 0 Superior user (ahmad999), and at least one Level 1 Top Supervisor exist
   if (!Array.isArray(state.supervisors) || state.supervisors.length === 0) {
-    state.supervisors = DEFAULT_SUPERVISORS.map((s) => ({ ...s, regions: [...s.regions] }));
+    state.supervisors = [
+      { ...DEFAULT_SUPERIOR_USER, regions: [...ALL_REGION_IDS], permissions: getDefaultPermissionsForCategory('superior') },
+      ...DEFAULT_SUPERVISORS.map((s) => ({ ...s, regions: [...s.regions], active: true, permissions: getDefaultPermissionsForCategory('top_supervisor') })),
+    ];
   } else {
-    state.supervisors = state.supervisors.map((s) => ({
-      ...s,
-      role: 'supervisor',
-      level: Number(s.level) === 2 ? 2 : 1,
-      regions: Array.isArray(s.regions) && s.regions.length > 0 ? s.regions.map(normalizeRegion) : [...ALL_REGION_IDS],
-      email: s.email || '',
-      whatsapp: s.whatsapp || '',
-    }));
+    state.supervisors = state.supervisors.map((s) => {
+      const isSup0 = Number(s.level) === 0 || s.isSuperior === true || String(s.username || '').trim().toLowerCase() === 'ahmad999';
+      const lvl = isSup0 ? 0 : Number(s.level) === 2 ? 2 : 1;
+      const catId = isSup0 ? 'superior' : lvl === 2 ? 'regional_supervisor' : 'top_supervisor';
+      return {
+        ...s,
+        role: 'supervisor',
+        level: lvl,
+        isSuperior: isSup0,
+        regions: isSup0 || lvl === 1 ? [...ALL_REGION_IDS] : (Array.isArray(s.regions) && s.regions.length > 0 ? s.regions.map(normalizeRegion) : [...ALL_REGION_IDS]),
+        email: s.email || '',
+        whatsapp: s.whatsapp || '',
+        active: isSup0 ? true : s.active !== false,
+        permissions: normalizeUserPermissions(s.permissions, catId),
+      };
+    });
+
+    if (!state.supervisors.some((x) => Number(x.level) === 0 || x.isSuperior === true)) {
+      state.supervisors.unshift({
+        ...DEFAULT_SUPERIOR_USER,
+        regions: [...ALL_REGION_IDS],
+        permissions: getDefaultPermissionsForCategory('superior'),
+      });
+    }
+
     const hadLegacyVersion = Number(state.version || 0) < 5;
-    const hasTopSup = state.supervisors.some((x) => Number(x.level || 1) === 1);
+    const hasTopSup = state.supervisors.some((x) => Number(x.level) === 1);
     if (hadLegacyVersion || !hasTopSup) {
       for (const defSup of DEFAULT_SUPERVISORS) {
         if (!state.supervisors.some((x) => String(x.username || '').trim().toLowerCase() === defSup.username.toLowerCase())) {
-          state.supervisors.push({ ...defSup, regions: [...defSup.regions] });
+          state.supervisors.push({
+            ...defSup,
+            regions: [...defSup.regions],
+            active: true,
+            permissions: getDefaultPermissionsForCategory('top_supervisor'),
+          });
         }
       }
     }
@@ -458,6 +668,8 @@ export function normalizeState(state) {
           password: '123',
           email: '',
           whatsapp: '',
+          active: true,
+          permissions: getDefaultPermissionsForCategory('teacher'),
         });
         c.teacherId = tid;
       } else {
@@ -472,6 +684,8 @@ export function normalizeState(state) {
       password: t.password || '123',
       email: t.email || '',
       whatsapp: t.whatsapp || '',
+      active: t.active !== false,
+      permissions: normalizeUserPermissions(t.permissions, 'teacher'),
     }));
   }
 
@@ -521,6 +735,8 @@ export function normalizeState(state) {
       whatsapp: s.whatsapp || '',
       parentEmail: s.parentEmail || '',
       parentWhatsapp: s.parentWhatsapp || '',
+      active: s.active !== false,
+      permissions: normalizeUserPermissions(s.permissions, 'student'),
       lastRecitationPage: derivedPage,
       lastRecitationSurah: derivedSurah,
       mushafMistakes: normalizeStudentMistakesMap(s.mushafMistakes),
@@ -558,12 +774,50 @@ export function normalizeState(state) {
 
 // -------- Role & Permission Helpers --------
 
+export function isSuperiorUser(authUser) {
+  return Boolean(
+    authUser &&
+      authUser.role === 'supervisor' &&
+      (Number(authUser.level) === 0 || authUser.isSuperior === true)
+  );
+}
+
 export function isTopSupervisor(authUser) {
-  return authUser?.role === 'supervisor' && Number(authUser.level || 1) === 1;
+  if (isSuperiorUser(authUser)) return true;
+  return authUser?.role === 'supervisor' && Number(authUser.level) === 1;
 }
 
 export function isRegionalSupervisor(authUser) {
   return authUser?.role === 'supervisor' && Number(authUser.level) === 2;
+}
+
+export function isAdminUser(authUser) {
+  if (!authUser) return false;
+  if (isTopSupervisor(authUser)) return true;
+  return Boolean(authUser.permissions?.canManageUsers);
+}
+
+export function getUserCategoryId(user) {
+  if (!user) return 'student';
+  if (Number(user.level) === 0 || user.isSuperior === true) return 'superior';
+  if (user.role === 'supervisor') return Number(user.level) === 2 ? 'regional_supervisor' : 'top_supervisor';
+  if (user.role === 'teacher' || Number(user.level) === 3) return 'teacher';
+  return 'student';
+}
+
+export function getUserCategory(state, userOrCatId) {
+  const cats = normalizeUserCategories(state?.userCategories);
+  const catId = typeof userOrCatId === 'string' ? userOrCatId : getUserCategoryId(userOrCatId);
+  return cats[catId] || cats.student;
+}
+
+export function hasPermission(authUser, permKey) {
+  if (!authUser) return false;
+  if (permKey === 'canAccessDevTools') return isSuperiorUser(authUser);
+  if (isSuperiorUser(authUser)) return true;
+  const catId = getUserCategoryId(authUser);
+  const perms = normalizeUserPermissions(authUser.permissions, catId);
+  return Boolean(perms[permKey]);
 }
 
 export function isTeacherInCircle(circle, teacherId) {
@@ -602,6 +856,7 @@ export function canEditStudentProgress(state, authUser, studentId) {
     return canManageCircle(state, authUser, student.circleId);
   }
   if (authUser.role === 'teacher') {
+    if (!hasPermission(authUser, 'canEditProgress')) return false;
     const circle = (state.circles || []).find((c) => c.id === student.circleId);
     // Teacher can record/edit progress of ANY subgroup inside their SAME circle (even if subgroup teacher is absent),
     // but NEVER for a student in a DIFFERENT circle!
@@ -613,22 +868,29 @@ export function canEditStudentProgress(state, authUser, studentId) {
 // -------- Authentication & Role Scoping --------
 
 /**
- * Authenticates Level 1 Top Supervisors (Ali954/777, Ali522/777, Ali999/777 + legacy `ali ali`/777),
- * Level 2 Regional Supervisors, Level 3 Teachers, or Students.
+ * Authenticates Level 0 Superior Admin (ahmad999/999), Level 1 Top Supervisors (Ali954/Ali522/Ali999 + legacy `ali ali`),
+ * Level 2 Regional Supervisors, Level 3 Teachers, or Students. Blocks suspended accounts (`active === false`).
  */
 export function authenticateUser(state, usernameInput, passwordInput) {
   const uname = String(usernameInput || '').trim().toLowerCase();
   const pwd = String(passwordInput || '').trim();
   if (!uname || !pwd) return null;
 
-  const supList = Array.isArray(state.supervisors) && state.supervisors.length > 0 ? state.supervisors : DEFAULT_SUPERVISORS;
+  const supList = Array.isArray(state.supervisors) && state.supervisors.length > 0
+    ? state.supervisors
+    : [DEFAULT_SUPERIOR_USER, ...DEFAULT_SUPERVISORS];
   const matchedSup = supList.find(
     (s) => String(s.username || '').trim().toLowerCase() === uname && String(s.password || '') === pwd
   );
   if (matchedSup) {
+    if (matchedSup.active === false && Number(matchedSup.level) !== 0 && !matchedSup.isSuperior) return null;
+    const isSup0 = Number(matchedSup.level) === 0 || matchedSup.isSuperior === true;
+    const lvl = isSup0 ? 0 : Number(matchedSup.level) === 2 ? 2 : 1;
+    const catId = isSup0 ? 'superior' : lvl === 2 ? 'regional_supervisor' : 'top_supervisor';
     return {
       role: 'supervisor',
-      level: Number(matchedSup.level) === 2 ? 2 : 1,
+      level: lvl,
+      isSuperior: isSup0,
       id: matchedSup.id,
       username: matchedSup.username,
       nameAr: matchedSup.nameAr,
@@ -636,6 +898,8 @@ export function authenticateUser(state, usernameInput, passwordInput) {
       regions: Array.isArray(matchedSup.regions) ? [...matchedSup.regions] : [...ALL_REGION_IDS],
       email: matchedSup.email || '',
       whatsapp: matchedSup.whatsapp || '',
+      active: true,
+      permissions: normalizeUserPermissions(matchedSup.permissions, catId),
     };
   }
 
@@ -645,6 +909,7 @@ export function authenticateUser(state, usernameInput, passwordInput) {
     return {
       role: 'supervisor',
       level: 1,
+      isSuperior: false,
       id: legacySup.id || 'sup_954',
       username: legacySup.username,
       nameAr: legacySup.nameAr,
@@ -652,6 +917,8 @@ export function authenticateUser(state, usernameInput, passwordInput) {
       regions: [...ALL_REGION_IDS],
       email: legacySup.email || 'ali954@itqan.org',
       whatsapp: legacySup.whatsapp || '+966500000954',
+      active: true,
+      permissions: getDefaultPermissionsForCategory('top_supervisor'),
     };
   }
 
@@ -659,15 +926,19 @@ export function authenticateUser(state, usernameInput, passwordInput) {
     (t) => String(t.username || '').trim().toLowerCase() === uname && String(t.password || '') === pwd
   );
   if (teacher) {
+    if (teacher.active === false) return null;
     return {
       role: 'teacher',
       level: 3,
+      isSuperior: false,
       id: teacher.id,
       username: teacher.username,
       nameAr: teacher.nameAr,
       nameEn: teacher.nameEn,
       email: teacher.email || '',
       whatsapp: teacher.whatsapp || '',
+      active: true,
+      permissions: normalizeUserPermissions(teacher.permissions, 'teacher'),
     };
   }
 
@@ -675,15 +946,19 @@ export function authenticateUser(state, usernameInput, passwordInput) {
     (s) => String(s.username || '').trim().toLowerCase() === uname && String(s.password || '') === pwd
   );
   if (student) {
+    if (student.active === false) return null;
     return {
       role: 'student',
       level: 4,
+      isSuperior: false,
       id: student.id,
       username: student.username,
       nameAr: student.nameAr,
       nameEn: student.nameEn,
       email: student.email || '',
       whatsapp: student.whatsapp || '',
+      active: true,
+      permissions: normalizeUserPermissions(student.permissions, 'student'),
     };
   }
 
@@ -795,9 +1070,10 @@ export function getScopedData(state, authUser, selectedCircleId = null) {
 
 // -------- Entity CRUD Helpers (3 Levels + Circles + Students + Exams + Requests) --------
 
-export function addSupervisor(state, { level = 2, nameAr, nameEn, username = '', password = '777', regions = ['center'], email = '', whatsapp = '' }) {
+export function addSupervisor(state, { level = 2, nameAr, nameEn, username = '', password = '777', regions = ['center'], email = '', whatsapp = '', permissions = null }) {
   state.supervisors = state.supervisors || [];
   const lvl = Number(level) === 1 ? 1 : 2;
+  const catId = lvl === 1 ? 'top_supervisor' : 'regional_supervisor';
   const regList = lvl === 1 ? [...ALL_REGION_IDS] : (Array.isArray(regions) && regions.length > 0 ? regions.map(normalizeRegion) : ['center']);
   const sup = {
     id: `sup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
@@ -810,32 +1086,57 @@ export function addSupervisor(state, { level = 2, nameAr, nameEn, username = '',
     regions: Array.from(new Set(regList)),
     email: String(email || '').trim(),
     whatsapp: String(whatsapp || '').trim(),
+    active: true,
+    permissions: normalizeUserPermissions(permissions, catId),
   };
   state.supervisors.push(sup);
   return sup;
 }
 
-export function updateSupervisor(state, id, { level, nameAr, nameEn, username, password, regions, email, whatsapp }) {
+export function updateSupervisor(state, id, { level, nameAr, nameEn, username, password, regions, email, whatsapp, active, permissions }, actor = null) {
   const sup = (state.supervisors || []).find((x) => x.id === id);
   if (!sup) return null;
+  const targetIsSuperior = Number(sup.level) === 0 || sup.isSuperior === true;
+  if (targetIsSuperior && actor && !isSuperiorUser(actor)) {
+    return null;
+  }
   if (nameAr !== undefined) sup.nameAr = String(nameAr).trim();
   if (nameEn !== undefined) sup.nameEn = String(nameEn).trim();
-  if (level !== undefined) sup.level = Number(level) === 1 ? 1 : 2;
+  if (level !== undefined && !targetIsSuperior) {
+    const nextLvl = Number(level) === 1 ? 1 : 2;
+    if (nextLvl !== sup.level) {
+      sup.level = nextLvl;
+      if (permissions === undefined) {
+        sup.permissions = getDefaultPermissionsForCategory(nextLvl === 1 ? 'top_supervisor' : 'regional_supervisor');
+      }
+    }
+  }
   if (username !== undefined && String(username).trim()) sup.username = String(username).trim();
   if (password !== undefined && String(password).trim()) sup.password = String(password).trim();
-  if (sup.level === 1) {
+  if (targetIsSuperior || sup.level === 1) {
     sup.regions = [...ALL_REGION_IDS];
   } else if (Array.isArray(regions) && regions.length > 0) {
     sup.regions = Array.from(new Set(regions.map(normalizeRegion)));
   }
   if (email !== undefined) sup.email = String(email).trim();
   if (whatsapp !== undefined) sup.whatsapp = String(whatsapp).trim();
+  if (active !== undefined && !targetIsSuperior) sup.active = Boolean(active);
+  if (permissions !== undefined) {
+    const catId = targetIsSuperior ? 'superior' : sup.level === 1 ? 'top_supervisor' : 'regional_supervisor';
+    sup.permissions = normalizeUserPermissions(permissions, catId);
+  }
   return sup;
 }
 
-export function deleteSupervisor(state, id) {
+export function deleteSupervisor(state, id, actor = null) {
   const target = (state.supervisors || []).find((x) => x.id === id);
   if (!target) return { ok: false, reason: 'not_found' };
+  if (Number(target.level) === 0 || target.isSuperior === true) {
+    return { ok: false, reason: 'cannot_delete_superior' };
+  }
+  if (actor && !isAdminUser(actor)) {
+    return { ok: false, reason: 'unauthorized' };
+  }
   const topCount = (state.supervisors || []).filter((x) => Number(x.level) === 1).length;
   if (Number(target.level) === 1 && topCount <= 1) {
     return { ok: false, reason: 'cannot_delete_last_top_supervisor' };
@@ -844,7 +1145,223 @@ export function deleteSupervisor(state, id) {
   return { ok: true };
 }
 
-export function addTeacher(state, { nameAr, nameEn, specialty = '', username = '', password = '123', email = '', whatsapp = '' }) {
+export function updateUserCategory(state, catId, { color, bgColor, labelAr, labelEn }) {
+  state.userCategories = normalizeUserCategories(state.userCategories);
+  const existing = state.userCategories[catId];
+  if (!existing) return null;
+  if (color && /^#[0-9a-fA-F]{6}$/.test(String(color).trim())) existing.color = String(color).trim();
+  if (bgColor && /^#[0-9a-fA-F]{6}$/.test(String(bgColor).trim())) existing.bgColor = String(bgColor).trim();
+  if (labelAr !== undefined && String(labelAr).trim()) existing.labelAr = String(labelAr).trim();
+  if (labelEn !== undefined && String(labelEn).trim()) existing.labelEn = String(labelEn).trim();
+  return existing;
+}
+
+export function resetUserCategories(state) {
+  state.userCategories = normalizeUserCategories(null);
+  return state.userCategories;
+}
+
+export function getAllCategorizedUsers(state) {
+  const out = [];
+  for (const s of state?.supervisors || []) {
+    const isSup0 = Number(s.level) === 0 || s.isSuperior === true;
+    const catId = isSup0 ? 'superior' : Number(s.level) === 2 ? 'regional_supervisor' : 'top_supervisor';
+    out.push({
+      id: s.id,
+      entityType: 'supervisor',
+      role: 'supervisor',
+      categoryId: catId,
+      level: isSup0 ? 0 : Number(s.level) === 2 ? 2 : 1,
+      isSuperior: isSup0,
+      nameAr: s.nameAr || '',
+      nameEn: s.nameEn || s.nameAr || '',
+      username: s.username || '',
+      password: s.password || '',
+      email: s.email || '',
+      whatsapp: s.whatsapp || '',
+      regions: Array.isArray(s.regions) ? [...s.regions] : [...ALL_REGION_IDS],
+      circleId: '',
+      stage: '',
+      active: s.active !== false,
+      permissions: normalizeUserPermissions(s.permissions, catId),
+    });
+  }
+  for (const t of state?.teachers || []) {
+    const assignedCircles = (state?.circles || []).filter((c) => isTeacherInCircle(c, t.id));
+    out.push({
+      id: t.id,
+      entityType: 'teacher',
+      role: 'teacher',
+      categoryId: 'teacher',
+      level: 3,
+      isSuperior: false,
+      nameAr: t.nameAr || '',
+      nameEn: t.nameEn || t.nameAr || '',
+      username: t.username || '',
+      password: t.password || '',
+      email: t.email || '',
+      whatsapp: t.whatsapp || '',
+      specialty: t.specialty || '',
+      regions: [],
+      circleId: assignedCircles[0]?.id || '',
+      assignedCircleIds: assignedCircles.map((c) => c.id),
+      stage: '',
+      active: t.active !== false,
+      permissions: normalizeUserPermissions(t.permissions, 'teacher'),
+    });
+  }
+  for (const st of state?.students || []) {
+    out.push({
+      id: st.id,
+      entityType: 'student',
+      role: 'student',
+      categoryId: 'student',
+      level: 4,
+      isSuperior: false,
+      nameAr: st.nameAr || '',
+      nameEn: st.nameEn || st.nameAr || '',
+      username: st.username || '',
+      password: st.password || '',
+      email: st.email || '',
+      whatsapp: st.whatsapp || '',
+      regions: [],
+      circleId: st.circleId || '',
+      stage: st.stage || 'primary',
+      active: st.active !== false,
+      permissions: normalizeUserPermissions(st.permissions, 'student'),
+    });
+  }
+  return out.sort((a, b) => a.level - b.level || String(a.nameAr).localeCompare(String(b.nameAr), 'ar'));
+}
+
+export function updateUserPermissionsAndRole(state, actor, { entityType, id, targetLevel, regions, circleId, active, permissions }) {
+  if (!isAdminUser(actor)) return { ok: false, reason: 'unauthorized' };
+
+  if (entityType === 'supervisor') {
+    const sup = (state.supervisors || []).find((x) => x.id === id);
+    if (!sup) return { ok: false, reason: 'not_found' };
+    const isSup0 = Number(sup.level) === 0 || sup.isSuperior === true;
+    if (isSup0 && !isSuperiorUser(actor)) {
+      return { ok: false, reason: 'cannot_modify_superior' };
+    }
+    if (isSup0) {
+      // Superior user stays level 0, active, with full dev tools
+      sup.active = true;
+      sup.permissions = getDefaultPermissionsForCategory('superior');
+      return { ok: true, entityType: 'supervisor', id: sup.id };
+    }
+
+    const nextLvl = targetLevel !== undefined ? Number(targetLevel) : Number(sup.level);
+    // Demote Supervisor (L1/L2) -> Teacher (L3)
+    if (nextLvl === 3) {
+      const topCount = (state.supervisors || []).filter((x) => Number(x.level) === 1).length;
+      if (Number(sup.level) === 1 && topCount <= 1) {
+        return { ok: false, reason: 'cannot_demote_last_top_supervisor' };
+      }
+      state.supervisors = state.supervisors.filter((x) => x.id !== id);
+      const newTeacher = {
+        id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        level: 3,
+        nameAr: sup.nameAr,
+        nameEn: sup.nameEn,
+        specialty: '',
+        username: sup.username,
+        password: sup.password,
+        email: sup.email || '',
+        whatsapp: sup.whatsapp || '',
+        active: active !== undefined ? Boolean(active) : sup.active !== false,
+        permissions: normalizeUserPermissions(permissions, 'teacher'),
+      };
+      state.teachers = state.teachers || [];
+      state.teachers.push(newTeacher);
+      if (circleId) {
+        const cir = (state.circles || []).find((c) => c.id === circleId);
+        if (cir) {
+          cir.teacherIds = Array.from(new Set([...(cir.teacherIds || []), newTeacher.id]));
+        }
+      }
+      return { ok: true, entityType: 'teacher', id: newTeacher.id, promotedOrDemoted: true };
+    }
+
+    const cleanLvl = nextLvl === 1 ? 1 : 2;
+    const catId = cleanLvl === 1 ? 'top_supervisor' : 'regional_supervisor';
+    if (Number(sup.level) === 1 && cleanLvl !== 1) {
+      const topCount = (state.supervisors || []).filter((x) => Number(x.level) === 1).length;
+      if (topCount <= 1) return { ok: false, reason: 'cannot_demote_last_top_supervisor' };
+    }
+    sup.level = cleanLvl;
+    sup.regions = cleanLvl === 1
+      ? [...ALL_REGION_IDS]
+      : (Array.isArray(regions) && regions.length > 0 ? Array.from(new Set(regions.map(normalizeRegion))) : sup.regions || ['center']);
+    if (active !== undefined) sup.active = Boolean(active);
+    if (permissions !== undefined) {
+      sup.permissions = normalizeUserPermissions(permissions, catId);
+    } else {
+      sup.permissions = normalizeUserPermissions(sup.permissions, catId);
+    }
+    return { ok: true, entityType: 'supervisor', id: sup.id };
+  }
+
+  if (entityType === 'teacher') {
+    const tr = (state.teachers || []).find((x) => x.id === id);
+    if (!tr) return { ok: false, reason: 'not_found' };
+    const nextLvl = targetLevel !== undefined ? Number(targetLevel) : 3;
+
+    // Promote Teacher (L3) -> Top Supervisor (L1) or Regional Supervisor (L2)
+    if (nextLvl === 1 || nextLvl === 2) {
+      const catId = nextLvl === 1 ? 'top_supervisor' : 'regional_supervisor';
+      state.teachers = state.teachers.filter((x) => x.id !== id);
+      const newSup = {
+        id: `sup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        role: 'supervisor',
+        level: nextLvl,
+        nameAr: tr.nameAr,
+        nameEn: tr.nameEn,
+        username: tr.username,
+        password: tr.password,
+        regions: nextLvl === 1
+          ? [...ALL_REGION_IDS]
+          : (Array.isArray(regions) && regions.length > 0 ? Array.from(new Set(regions.map(normalizeRegion))) : ['center']),
+        email: tr.email || '',
+        whatsapp: tr.whatsapp || '',
+        active: active !== undefined ? Boolean(active) : tr.active !== false,
+        permissions: normalizeUserPermissions(permissions || getDefaultPermissionsForCategory(catId), catId),
+      };
+      state.supervisors = state.supervisors || [];
+      state.supervisors.push(newSup);
+      return { ok: true, entityType: 'supervisor', id: newSup.id, promotedOrDemoted: true };
+    }
+
+    if (active !== undefined) tr.active = Boolean(active);
+    if (permissions !== undefined) {
+      tr.permissions = normalizeUserPermissions(permissions, 'teacher');
+    }
+    if (circleId) {
+      const cir = (state.circles || []).find((c) => c.id === circleId);
+      if (cir) {
+        cir.teacherIds = Array.from(new Set([...(cir.teacherIds || []), tr.id]));
+      }
+    }
+    return { ok: true, entityType: 'teacher', id: tr.id };
+  }
+
+  if (entityType === 'student') {
+    const st = (state.students || []).find((x) => x.id === id);
+    if (!st) return { ok: false, reason: 'not_found' };
+    if (active !== undefined) st.active = Boolean(active);
+    if (circleId && (state.circles || []).some((c) => c.id === circleId)) {
+      st.circleId = circleId;
+    }
+    if (permissions !== undefined) {
+      st.permissions = normalizeUserPermissions(permissions, 'student');
+    }
+    return { ok: true, entityType: 'student', id: st.id };
+  }
+
+  return { ok: false, reason: 'invalid_entity' };
+}
+
+export function addTeacher(state, { nameAr, nameEn, specialty = '', username = '', password = '123', email = '', whatsapp = '', permissions = null }) {
   const teacher = {
     id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     level: 3,
@@ -855,6 +1372,8 @@ export function addTeacher(state, { nameAr, nameEn, specialty = '', username = '
     password: String(password || '123').trim(),
     email: String(email || '').trim(),
     whatsapp: String(whatsapp || '').trim(),
+    active: true,
+    permissions: normalizeUserPermissions(permissions, 'teacher'),
   };
   state.teachers.push(teacher);
   return teacher;

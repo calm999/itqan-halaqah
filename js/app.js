@@ -16,6 +16,8 @@ import { t, formatDate } from './i18n.js';
 import {
   REGIONS,
   ALL_REGION_IDS,
+  PERMISSION_KEYS,
+  USER_CATEGORY_ORDER,
   normalizeRegion,
   buildWhatsAppUrl,
   buildMailtoUrl,
@@ -27,8 +29,13 @@ import {
   flushSyncQueue,
   authenticateUser,
   getScopedData,
+  isSuperiorUser,
   isTopSupervisor,
   isRegionalSupervisor,
+  isAdminUser,
+  getUserCategoryId,
+  getUserCategory,
+  hasPermission,
   isTeacherInCircle,
   getSupervisorManagedCircles,
   canManageCircle,
@@ -36,6 +43,10 @@ import {
   addSupervisor,
   updateSupervisor,
   deleteSupervisor,
+  updateUserCategory,
+  resetUserCategories,
+  getAllCategorizedUsers,
+  updateUserPermissionsAndRole,
   addTeacher,
   updateTeacher,
   deleteTeacher,
@@ -121,7 +132,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v15';
+const APP_VERSION = 'v16';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -157,6 +168,8 @@ const ui = {
   supervisorCircleFilter: 'all',
   supervisorStageFilter: 'all',
   supervisorSearch: '',
+  adminCatFilter: 'all',
+  adminUserSearch: '',
   addUserLevel: 2,
   modalJuzNum: null,
   modal: null,
@@ -226,15 +239,19 @@ function refreshCurrentAuthUserFromState() {
   if (ui.authUser.role === 'supervisor') {
     const sup = (state.supervisors || []).find((x) => x.id === ui.authUser.id);
     if (sup) {
+      const isSup0 = Number(sup.level) === 0 || sup.isSuperior === true;
       updated = {
         ...ui.authUser,
-        level: Number(sup.level) === 2 ? 2 : 1,
+        level: isSup0 ? 0 : Number(sup.level) === 2 ? 2 : 1,
+        isSuperior: isSup0,
         username: sup.username,
         nameAr: sup.nameAr,
         nameEn: sup.nameEn,
         regions: Array.isArray(sup.regions) ? [...sup.regions] : ui.authUser.regions,
         email: sup.email || '',
         whatsapp: sup.whatsapp || '',
+        active: sup.active !== false,
+        permissions: sup.permissions ? { ...sup.permissions } : ui.authUser.permissions,
       };
     }
   } else if (ui.authUser.role === 'teacher') {
@@ -242,11 +259,15 @@ function refreshCurrentAuthUserFromState() {
     if (tr) {
       updated = {
         ...ui.authUser,
+        level: 3,
+        isSuperior: false,
         username: tr.username,
         nameAr: tr.nameAr,
         nameEn: tr.nameEn,
         email: tr.email || '',
         whatsapp: tr.whatsapp || '',
+        active: tr.active !== false,
+        permissions: tr.permissions ? { ...tr.permissions } : ui.authUser.permissions,
       };
     }
   } else if (ui.authUser.role === 'student') {
@@ -254,10 +275,14 @@ function refreshCurrentAuthUserFromState() {
     if (st) {
       updated = {
         ...ui.authUser,
+        level: 4,
+        isSuperior: false,
         username: st.username,
         nameAr: st.nameAr,
         nameEn: st.nameEn,
         circleId: st.circleId,
+        active: st.active !== false,
+        permissions: st.permissions ? { ...st.permissions } : ui.authUser.permissions,
       };
     }
   }
@@ -453,8 +478,9 @@ function applyThemeAndDirection() {
 
 function getAllowedTabs() {
   if (!ui.authUser) return [];
-  if (ui.authUser.role === 'supervisor') return ['supervisor', 'teacher', 'student', 'parent', 'mushaf'];
-  if (ui.authUser.role === 'teacher') return ['teacher', 'student', 'parent', 'mushaf'];
+  const adminTab = isAdminUser(ui.authUser) ? ['adminUsers'] : [];
+  if (ui.authUser.role === 'supervisor') return ['supervisor', ...adminTab, 'teacher', 'student', 'parent', 'mushaf'];
+  if (ui.authUser.role === 'teacher') return [...adminTab, 'teacher', 'student', 'parent', 'mushaf'];
   if (ui.authUser.role === 'student') return ['student', 'mushaf'];
   return ['mushaf'];
 }
@@ -815,6 +841,13 @@ function renderThemeSwatches() {
   `;
 }
 
+function renderUserCategoryBadge(userOrCatId, extraStyle = '') {
+  const cat = getUserCategory(state, userOrCatId);
+  const label = ui.lang === 'ar' ? cat.labelAr : cat.labelEn;
+  const style = `color:${cat.color}; background:${cat.bgColor}; border:1px solid ${cat.color}44;${extraStyle ? ` ${extraStyle}` : ''}`;
+  return `<span class="badge user-cat-badge level-badge-${cat.level}" style="${style}">${escapeHtml(cat.icon || '')} ${escapeHtml(label)}</span>`;
+}
+
 // ---------------- LOGIN VIEW ----------------
 
 function renderLoginScreen() {
@@ -841,11 +874,11 @@ function renderLoginScreen() {
         <form id="login-form" style="padding: 20px 22px;" class="stack-sm">
           <div class="form-field">
             <label for="login-username">${escapeHtml(t(ui.lang, 'usernameLabel'))}</label>
-            <input id="login-username" class="input" required autocomplete="username" placeholder="Ali954" />
+            <input id="login-username" class="input" required autocomplete="username" placeholder="ahmad999 / Ali954" />
           </div>
           <div class="form-field">
             <label for="login-password">${escapeHtml(t(ui.lang, 'passwordLabel'))}</label>
-            <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="777" />
+            <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="•••" />
           </div>
           ${
             ui.loginError
@@ -862,11 +895,11 @@ function renderLoginScreen() {
           <div class="muted" style="margin-bottom: 10px; font-size: 12px;">${escapeHtml(t(ui.lang, 'demoFillHint'))}</div>
           <div class="stack-sm" style="gap: 6px;">
             ${supList
-              .slice(0, 5)
+              .slice(0, 6)
               .map(
                 (sp) => `
-                  <button type="button" class="btn btn-sm" style="justify-content: space-between;" data-quick-login="${escapeHtml(sp.username)}" data-quick-pass="${escapeHtml(sp.password)}">
-                    <span><strong>${escapeHtml(t(ui.lang, `userLevels.${sp.level || 1}`))}:</strong> ${escapeHtml(ui.lang === 'ar' ? sp.nameAr : sp.nameEn)}</span>
+                  <button type="button" class="btn btn-sm" style="justify-content: space-between; gap:8px; flex-wrap:wrap;" data-quick-login="${escapeHtml(sp.username)}" data-quick-pass="${escapeHtml(sp.password)}">
+                    <span class="row-wrap" style="gap:6px;">${renderUserCategoryBadge({ ...sp, role: 'supervisor' }, 'font-size:11px; padding:1px 7px;')} <span>${escapeHtml(ui.lang === 'ar' ? sp.nameAr : sp.nameEn)}</span></span>
                     <span class="muted" dir="ltr">${escapeHtml(sp.username)} · ${escapeHtml(sp.password)}</span>
                   </button>
                 `
@@ -877,8 +910,8 @@ function renderLoginScreen() {
               .map((tr) => {
                 const cir = state.circles.find((c) => isTeacherInCircle(c, tr.id));
                 return `
-                  <button type="button" class="btn btn-sm" style="justify-content: space-between;" data-quick-login="${escapeHtml(tr.username)}" data-quick-pass="${escapeHtml(tr.password)}">
-                    <span><strong>${escapeHtml(t(ui.lang, 'roles.teacher'))}:</strong> ${escapeHtml(ui.lang === 'ar' ? tr.nameAr : tr.nameEn)}${cir ? ` (${escapeHtml(getCircleName(cir))})` : ''}</span>
+                  <button type="button" class="btn btn-sm" style="justify-content: space-between; gap:8px; flex-wrap:wrap;" data-quick-login="${escapeHtml(tr.username)}" data-quick-pass="${escapeHtml(tr.password)}">
+                    <span class="row-wrap" style="gap:6px;">${renderUserCategoryBadge('teacher', 'font-size:11px; padding:1px 7px;')} <span>${escapeHtml(ui.lang === 'ar' ? tr.nameAr : tr.nameEn)}${cir ? ` (${escapeHtml(getCircleName(cir))})` : ''}</span></span>
                     <span class="muted" dir="ltr">${escapeHtml(tr.username)} · ${escapeHtml(tr.password)}</span>
                   </button>
                 `;
@@ -886,8 +919,8 @@ function renderLoginScreen() {
               .join('')}
             ${
               state.students[0]
-                ? `<button type="button" class="btn btn-sm" style="justify-content: space-between;" data-quick-login="${escapeHtml(state.students[0].username)}" data-quick-pass="${escapeHtml(state.students[0].password)}">
-                     <span><strong>${escapeHtml(t(ui.lang, 'roles.student'))}:</strong> ${escapeHtml(getStudentName(state.students[0]))}</span>
+                ? `<button type="button" class="btn btn-sm" style="justify-content: space-between; gap:8px; flex-wrap:wrap;" data-quick-login="${escapeHtml(state.students[0].username)}" data-quick-pass="${escapeHtml(state.students[0].password)}">
+                     <span class="row-wrap" style="gap:6px;">${renderUserCategoryBadge('student', 'font-size:11px; padding:1px 7px;')} <span>${escapeHtml(getStudentName(state.students[0]))}</span></span>
                      <span class="muted" dir="ltr">${escapeHtml(state.students[0].username)} · ${escapeHtml(state.students[0].password)}</span>
                    </button>`
                 : ''
@@ -906,12 +939,7 @@ function renderHeader() {
   const pendingCount = (state.syncQueue || []).length;
   const userName = ui.lang === 'ar' ? ui.authUser.nameAr : ui.authUser.nameEn;
   const scoped = getScope();
-  const roleLabel =
-    ui.authUser.role === 'supervisor'
-      ? t(ui.lang, `userLevels.${ui.authUser.level || 1}`)
-      : ui.authUser.role === 'teacher'
-        ? t(ui.lang, 'userLevels.3')
-        : t(ui.lang, `roles.${ui.authUser.role}`);
+  const isSupActor = isSuperiorUser(ui.authUser);
   const extraScopeText =
     ui.authUser.role === 'teacher' && (scoped.ownCircles || []).length > 0
       ? ` · ${t(ui.lang, 'myHalaqahLabel')} ${scoped.ownCircles.map((c) => getCircleName(c)).join('، ')}`
@@ -927,7 +955,7 @@ function renderHeader() {
           <h1>${escapeHtml(t(ui.lang, 'appName'))} <span class="version-tag" id="app-version-badge">[${APP_VERSION}]</span></h1>
           <p>
             <strong style="color: var(--primary);">${escapeHtml(t(ui.lang, 'welcomeUser', { name: userName }))}</strong>
-            <span class="badge level-badge-${ui.authUser.level || 1}" style="font-size:11px; padding:1px 7px;">${escapeHtml(roleLabel)}</span>${escapeHtml(extraScopeText)}
+            ${renderUserCategoryBadge(ui.authUser, 'font-size:11px; padding:1px 7px;')}${escapeHtml(extraScopeText)}
           </p>
         </div>
       </div>
@@ -936,31 +964,39 @@ function renderHeader() {
       </button>
       <div class="topbar-controls ${ui.mobileMenuOpen ? '' : 'mobile-collapsed'}">
         ${renderThemeSwatches()}
-        <button type="button" class="status-pill is-online" id="db-saved-pill" style="cursor:pointer;" title="${escapeHtml(t(ui.lang, 'permanentStorageTitle'))}">
-          ${escapeHtml(getDbSavedBadgeLabel())}
-        </button>
-        <button class="btn btn-sm" id="open-db-backup-btn" type="button" title="${escapeHtml(t(ui.lang, 'dbBackupModalTitle'))}">
-          ${escapeHtml(t(ui.lang, 'dbBackupBtn'))}
-        </button>
+        ${
+          isSupActor
+            ? `<button type="button" class="status-pill is-online" id="db-saved-pill" style="cursor:pointer;" title="${escapeHtml(t(ui.lang, 'permanentStorageTitle'))}">
+                 ${escapeHtml(getDbSavedBadgeLabel())}
+               </button>
+               <button class="btn btn-sm" id="open-db-backup-btn" type="button" title="${escapeHtml(t(ui.lang, 'dbBackupModalTitle'))}">
+                 ${escapeHtml(t(ui.lang, 'dbBackupBtn'))}
+               </button>`
+            : `<span class="status-pill is-online">${escapeHtml(t(ui.lang, 'dbSavedBadge'))}</span>`
+        }
         <span class="status-pill ${offline ? 'is-offline' : 'is-online'}" id="connectivity-badge">
           <span class="status-dot"></span>
           ${escapeHtml(offline ? t(ui.lang, 'offline') : t(ui.lang, 'online'))}
           ${pendingCount > 0 ? ` · ${pendingCount} ${escapeHtml(t(ui.lang, 'pendingSync'))}` : ''}
         </span>
-        <button class="btn btn-sm ${ui.cloudStatus.status === 'connected' ? 'btn-primary' : ''}" id="open-cloud-sync-btn" type="button" title="${escapeHtml(t(ui.lang, 'cloudModalTitle'))}">
-          <span id="cloud-sync-btn-label">${escapeHtml(
-            ui.cloudStatus.status === 'connected'
-              ? `☁️ ${t(ui.lang, 'cloudConnected')}`
-              : ui.cloudStatus.status === 'syncing' || ui.cloudStatus.status === 'connecting'
-                ? `☁️ ${t(ui.lang, 'cloudSyncing')}`
-                : ui.cloudStatus.status === 'error'
-                  ? `⚠️ ${t(ui.lang, 'cloudError')}`
-                  : t(ui.lang, 'cloudSyncBtn')
-          )}</span>
-        </button>
-        <button class="btn btn-sm" id="toggle-offline-btn" type="button">
-          ${escapeHtml(ui.simulatedOffline ? t(ui.lang, 'goOnline') : t(ui.lang, 'simulateOffline'))}
-        </button>
+        ${
+          isSupActor
+            ? `<button class="btn btn-sm ${ui.cloudStatus.status === 'connected' ? 'btn-primary' : ''}" id="open-cloud-sync-btn" type="button" title="${escapeHtml(t(ui.lang, 'cloudModalTitle'))}">
+                 <span id="cloud-sync-btn-label">${escapeHtml(
+                   ui.cloudStatus.status === 'connected'
+                     ? `☁️ ${t(ui.lang, 'cloudConnected')}`
+                     : ui.cloudStatus.status === 'syncing' || ui.cloudStatus.status === 'connecting'
+                       ? `☁️ ${t(ui.lang, 'cloudSyncing')}`
+                       : ui.cloudStatus.status === 'error'
+                         ? `⚠️ ${t(ui.lang, 'cloudError')}`
+                         : t(ui.lang, 'cloudSyncBtn')
+                 )}</span>
+               </button>
+               <button class="btn btn-sm" id="toggle-offline-btn" type="button">
+                 ${escapeHtml(ui.simulatedOffline ? t(ui.lang, 'goOnline') : t(ui.lang, 'simulateOffline'))}
+               </button>`
+            : ''
+        }
         ${
           pendingCount > 0 && !offline
             ? `<button class="btn btn-primary btn-sm" id="sync-now-btn" type="button">${escapeHtml(t(ui.lang, 'syncNow'))} (${pendingCount})</button>`
@@ -976,7 +1012,7 @@ function renderHeader() {
 
 function renderRoleNav() {
   const tabs = getAllowedTabs();
-  const tabIcons = { supervisor: '🏛️', teacher: '📝', student: '🎓', parent: '📤', mushaf: '📖' };
+  const tabIcons = { supervisor: '🏛️', adminUsers: '🛡️', teacher: '📝', student: '🎓', parent: '📤', mushaf: '📖' };
   const pendingReqs =
     ui.authUser?.role === 'supervisor'
       ? getVisibleRequests().filter((r) => r.status === 'pending').length
@@ -1680,7 +1716,9 @@ function renderMushafView() {
         })}
       </div>
 
-      <!-- SHA-256 Quran File Verifier -->
+      ${
+        isSuperiorUser(ui.authUser)
+          ? `<!-- SHA-256 Quran File Verifier (Superior Only) -->
       <div class="card">
         <div class="card-header" style="margin-bottom: 8px;">
           <div>
@@ -1699,7 +1737,9 @@ function renderMushafView() {
                </div>`
             : ''
         }
-      </div>
+      </div>`
+          : ''
+      }
     </section>
   `;
 }
@@ -2334,7 +2374,7 @@ function renderSupervisorView() {
   const visibleRequests = getVisibleRequests();
   const pendingReqCount = visibleRequests.filter((r) => r.status === 'pending').length;
 
-  const showBackupBanner = isEndOfDayBackupDue(state) && ui.eodBannerDismissedDate !== todayIso();
+  const showBackupBanner = isSuperiorUser(ui.authUser) && isEndOfDayBackupDue(state) && ui.eodBannerDismissedDate !== todayIso();
 
   return `
     <section class="stack-md">
@@ -2354,7 +2394,7 @@ function renderSupervisorView() {
       <div class="card">
         <div class="card-header" style="margin-bottom: 10px;">
           <div>
-            <h2 class="card-title">${escapeHtml(isTop ? t(ui.lang, 'userLevels.1') : t(ui.lang, 'userLevels.2'))}</h2>
+            <h2 class="card-title">${escapeHtml(isSuperiorUser(ui.authUser) ? t(ui.lang, 'userLevels.0') : isTop ? t(ui.lang, 'userLevels.1') : t(ui.lang, 'userLevels.2'))}</h2>
             <div class="row-wrap" style="margin-top:4px; gap:5px;">
               ${allowedRegions.map((r) => regionBadge(r.id)).join('')}
             </div>
@@ -2442,13 +2482,16 @@ function renderSupervisorView() {
               </div>
               <div class="stack-sm">
                 ${(state.supervisors || [])
-                  .map((sp) => `
+                  .map((sp) => {
+                    const isSup0 = Number(sp.level) === 0 || sp.isSuperior === true;
+                    const canModify = !isSup0 || isSuperiorUser(ui.authUser);
+                    return `
                     <div style="border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-subtle); display: flex; flex-wrap:wrap; justify-content: space-between; align-items: center; gap: 10px;">
                       <div style="min-width: 0;">
                         <div class="row-wrap" style="gap:6px;">
                           <strong style="font-size: 13px;">${escapeHtml(ui.lang === 'ar' ? sp.nameAr : sp.nameEn)}</strong>
-                          <span class="badge level-badge-${sp.level || 1}">${escapeHtml(t(ui.lang, `userLevels.${sp.level || 1}`))}</span>
-                          ${(sp.regions || []).map((r) => regionBadge(r)).join('')}
+                          ${renderUserCategoryBadge({ ...sp, role: 'supervisor' })}
+                          ${Number(sp.level) === 2 ? (sp.regions || []).map((r) => regionBadge(r)).join('') : ''}
                         </div>
                         <div class="muted" style="font-family:monospace; font-size:11.5px; margin-top:3px;" dir="ltr">
                           ${escapeHtml(t(ui.lang, 'loginInfoBadge'))}: ${escapeHtml(sp.username)} / ${escapeHtml(sp.password)}
@@ -2457,11 +2500,12 @@ function renderSupervisorView() {
                       </div>
                       <div class="row-wrap" style="flex-shrink: 0;">
                         <button type="button" class="btn btn-sm" data-send-report-user="sup:${sp.id}" title="${escapeHtml(t(ui.lang, 'sendReportBtn'))}">📤</button>
-                        <button type="button" class="btn btn-sm" data-edit-supervisor="${sp.id}">${escapeHtml(t(ui.lang, 'editBtn'))}</button>
-                        <button type="button" class="btn-danger-ghost" data-del-supervisor="${sp.id}">${escapeHtml(t(ui.lang, 'deleteBtn'))}</button>
+                        ${canModify ? `<button type="button" class="btn btn-sm" data-edit-supervisor="${sp.id}">${escapeHtml(t(ui.lang, 'editBtn'))}</button>` : ''}
+                        ${!isSup0 ? `<button type="button" class="btn-danger-ghost" data-del-supervisor="${sp.id}">${escapeHtml(t(ui.lang, 'deleteBtn'))}</button>` : ''}
                       </div>
                     </div>
-                  `)
+                  `;
+                  })
                   .join('')}
               </div>
             </div>`
@@ -2547,7 +2591,7 @@ function renderSupervisorView() {
           <h2 class="card-title">${escapeHtml(t(ui.lang, 'mistakeDistribution'))}</h2>
           <div class="row-wrap">
             <input type="file" id="excel-file-input" accept=".xlsx,.csv,.tsv,.txt,.json" style="display:none;" />
-            <button type="button" class="btn btn-primary btn-sm" id="sup-open-db-backup-btn">${escapeHtml(t(ui.lang, 'dbBackupBtn'))}</button>
+            ${isSuperiorUser(ui.authUser) ? `<button type="button" class="btn btn-primary btn-sm" id="sup-open-db-backup-btn">${escapeHtml(t(ui.lang, 'dbBackupBtn'))}</button>` : ''}
             <button type="button" class="btn btn-gold btn-sm" id="import-excel-btn">↑ ${escapeHtml(t(ui.lang, 'importExcelBtn'))}</button>
             <button type="button" class="btn btn-sm" id="paste-import-btn">📋 ${escapeHtml(t(ui.lang, 'pasteImportBtn'))}</button>
             <button type="button" class="btn btn-sm" id="download-template-btn">${escapeHtml(t(ui.lang, 'downloadTemplateBtn'))}</button>
@@ -2717,6 +2761,239 @@ function renderSupervisorView() {
               </div>`
         }
       </div>
+    </section>
+  `;
+}
+
+// ---------------- ADMIN USERS, ROLES, PERMISSIONS & CATEGORY COLORS CONTROL CENTER ----------------
+
+function renderAdminUsersView() {
+  if (!isAdminUser(ui.authUser)) {
+    return `<div class="card"><p class="muted" style="margin:0;">${escapeHtml(t(ui.lang, 'devAccessDeniedToast'))}</p></div>`;
+  }
+  const isSupActor = isSuperiorUser(ui.authUser);
+  const allUsers = getAllCategorizedUsers(state);
+  const countsByCat = {};
+  for (const catId of USER_CATEGORY_ORDER) countsByCat[catId] = 0;
+  for (const u of allUsers) countsByCat[u.categoryId] = (countsByCat[u.categoryId] || 0) + 1;
+
+  const q = String(ui.adminUserSearch || '').trim().toLowerCase();
+  const filteredUsers = allUsers.filter((u) => {
+    if (ui.adminCatFilter !== 'all' && u.categoryId !== ui.adminCatFilter) return false;
+    if (q) {
+      const hay = `${u.nameAr} ${u.nameEn} ${u.username} ${u.email} ${u.whatsapp}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const devPortalMarkup = isSupActor
+    ? `
+      <div class="card dev-portal-card" id="superior-dev-portal">
+        <div class="card-header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'devPortalTitle'))}</h2>
+            <div class="muted" style="font-size: 12px; margin-top: 2px;">${escapeHtml(t(ui.lang, 'devPortalSubtitle'))}</div>
+          </div>
+          ${renderUserCategoryBadge('superior')}
+        </div>
+        <div class="dev-link-grid" style="margin-bottom: 12px;">
+          <a class="dev-link-tile" href="https://github.com/calm999/itqan-halaqah" target="_blank" rel="noopener">
+            <strong>🐙 ${escapeHtml(t(ui.lang, 'devLinkRepo'))}</strong>
+            <span class="muted" dir="ltr" style="font-size:11px; font-family:monospace;">github.com/calm999/itqan-halaqah</span>
+          </a>
+          <a class="dev-link-tile" href="https://calm999.github.io/itqan-halaqah/" target="_blank" rel="noopener">
+            <strong>🌐 ${escapeHtml(t(ui.lang, 'devLinkLiveApp'))}</strong>
+            <span class="muted" dir="ltr" style="font-size:11px; font-family:monospace;">calm999.github.io/itqan-halaqah</span>
+          </a>
+          <a class="dev-link-tile" href="https://github.com/calm999/itqan-halaqah/raw/main/docs/Itqan_System_Design_and_Specification.docx" target="_blank" rel="noopener">
+            <strong>📄 ${escapeHtml(t(ui.lang, 'devLinkDesignDoc'))}</strong>
+            <span class="muted" dir="ltr" style="font-size:11px; font-family:monospace;">docs/Itqan_System_Design_and_Specification.docx</span>
+          </a>
+          <a class="dev-link-tile" href="https://raw.githubusercontent.com/calm999/itqan-halaqah/main/data/quran-pages.json" target="_blank" rel="noopener">
+            <strong>📖 ${escapeHtml(t(ui.lang, 'devLinkQuranJson'))}</strong>
+            <span class="muted" dir="ltr" style="font-size:10.5px; font-family:monospace; word-break:break-all;">SHA-256: ${EXPECTED_QURAN_SHA256.slice(0, 18)}…</span>
+          </a>
+          <a class="dev-link-tile" href="https://raw.githubusercontent.com/calm999/itqan-halaqah/main/data/itqan-db.json" target="_blank" rel="noopener">
+            <strong>🗄️ ${escapeHtml(t(ui.lang, 'devLinkLiveDb'))}</strong>
+            <span class="muted" dir="ltr" style="font-size:11px; font-family:monospace;">data/itqan-db.json (rev ${state.revision || 1})</span>
+          </a>
+          <a class="dev-link-tile" href="https://suratmp3.com/quran/reciters/46#play" target="_blank" rel="noopener">
+            <strong>🔊 ${escapeHtml(t(ui.lang, 'devLinkAudioSource'))}</strong>
+            <span class="muted" dir="ltr" style="font-size:11px; font-family:monospace;">suratmp3.com/quran/reciters/46</span>
+          </a>
+        </div>
+        <div class="row-wrap" style="gap: 8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="dev-open-db-sync-btn">${escapeHtml(t(ui.lang, 'devActionDbSync'))}</button>
+          <button type="button" class="btn btn-sm" id="dev-open-cloud-sync-btn">${escapeHtml(t(ui.lang, 'devActionCloudSync'))}</button>
+          <button type="button" class="btn btn-sm" id="dev-toggle-offline-btn">${escapeHtml(t(ui.lang, 'devActionOfflineSim'))} (${ui.simulatedOffline ? 'ON' : 'OFF'})</button>
+          <button type="button" class="btn btn-gold btn-sm" id="dev-download-json-btn">${escapeHtml(t(ui.lang, 'devActionFullBackup'))}</button>
+        </div>
+      </div>
+    `
+    : '';
+
+  return `
+    <section class="stack-md">
+      <!-- 1. Header, Category Filters & Search -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="card-title">🛡️ ${escapeHtml(t(ui.lang, 'adminPageTitle'))}</h2>
+            <div class="muted" style="font-size: 12.5px; margin-top: 2px;">${escapeHtml(t(ui.lang, 'adminPageSubtitle'))}</div>
+          </div>
+          <div class="row-wrap">
+            <button type="button" class="btn btn-primary btn-sm" id="open-add-user-btn">${escapeHtml(t(ui.lang, 'addUserBtn'))}</button>
+            <button type="button" class="btn btn-gold btn-sm" id="open-add-student-btn">+ ${escapeHtml(t(ui.lang, 'addStudentBtn'))}</button>
+          </div>
+        </div>
+        <div class="row-wrap" style="gap: 6px; margin-bottom: 10px;">
+          <button type="button" class="btn btn-sm ${ui.adminCatFilter === 'all' ? 'btn-primary' : ''}" data-admin-cat-filter="all">
+            ${escapeHtml(t(ui.lang, 'allCategoriesTab'))} (${allUsers.length})
+          </button>
+          ${USER_CATEGORY_ORDER.map((catId) => {
+            const cat = getUserCategory(state, catId);
+            const active = ui.adminCatFilter === catId;
+            const style = active
+              ? `background:${cat.color}; color:#ffffff; border-color:${cat.color};`
+              : `background:${cat.bgColor}; color:${cat.color}; border-color:${cat.color}44;`;
+            return `
+              <button type="button" class="btn btn-sm" style="${style}" data-admin-cat-filter="${catId}">
+                ${escapeHtml(cat.icon || '')} ${escapeHtml(ui.lang === 'ar' ? cat.labelAr : cat.labelEn)} (${countsByCat[catId] || 0})
+              </button>
+            `;
+          }).join('')}
+        </div>
+        <input type="search" id="admin-user-search-input" class="input" placeholder="${escapeHtml(t(ui.lang, 'adminSearchUsersPlaceholder'))}" value="${escapeHtml(ui.adminUserSearch || '')}" />
+      </div>
+
+      <!-- 2. Categorized Users Control Grid -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom: 10px;">
+          <h2 class="card-title">${escapeHtml(t(ui.lang, 'adminUsersListTitle'))} (${filteredUsers.length})</h2>
+        </div>
+        <div class="admin-user-grid">
+          ${filteredUsers
+            .map((u) => {
+              const cat = getUserCategory(state, u.categoryId);
+              const enabledPerms = PERMISSION_KEYS.filter((k) => u.permissions?.[k]);
+              const canManageTarget = !u.isSuperior || isSupActor;
+              const circleObj = u.circleId ? state.circles.find((c) => c.id === u.circleId) : null;
+              const editAttr =
+                u.entityType === 'supervisor'
+                  ? `data-edit-supervisor="${u.id}"`
+                  : u.entityType === 'teacher'
+                    ? `data-edit-teacher="${u.id}"`
+                    : `data-edit-student="${u.id}"`;
+              const delAttr =
+                u.entityType === 'supervisor'
+                  ? `data-del-supervisor="${u.id}"`
+                  : u.entityType === 'teacher'
+                    ? `data-del-teacher="${u.id}"`
+                    : `data-del-student="${u.id}"`;
+
+              return `
+                <div class="admin-user-card ${u.active ? '' : 'is-suspended'}" style="border-inline-start: 4px solid ${escapeHtml(cat.color)};">
+                  <div class="row-between" style="gap: 6px; flex-wrap: wrap;">
+                    ${renderUserCategoryBadge(u)}
+                    <span class="badge ${u.active ? 'badge-excellent' : 'badge-atRisk'}" style="font-size: 11px;">
+                      ${escapeHtml(u.active ? t(ui.lang, 'accountActiveLabel') : t(ui.lang, 'accountSuspendedLabel'))}
+                    </span>
+                  </div>
+                  <div>
+                    <strong style="font-size: 14px;">${escapeHtml(ui.lang === 'ar' ? u.nameAr : u.nameEn)}</strong>
+                    <div class="muted" style="font-size: 11.5px;">${escapeHtml(ui.lang === 'ar' ? u.nameEn : u.nameAr)}</div>
+                  </div>
+                  <div class="muted" dir="ltr" style="font-family: monospace; font-size: 11.5px; word-break: break-all;">
+                    🔑 ${escapeHtml(u.username)} / ${escapeHtml(u.password)}
+                    ${u.email ? ` · ✉ ${escapeHtml(u.email)}` : ''}${u.whatsapp ? ` · 💬 ${escapeHtml(u.whatsapp)}` : ''}
+                  </div>
+                  <div class="row-wrap" style="gap: 5px;">
+                    ${u.level === 2 ? (u.regions || []).map((r) => regionBadge(r)).join('') : ''}
+                    ${circleObj ? `<span class="badge badge-good">${escapeHtml(getCircleName(circleObj))}</span>` : ''}
+                    ${u.stage ? stageBadge(u.stage) : ''}
+                  </div>
+                  <div class="perm-chips">
+                    ${
+                      enabledPerms.length === 0
+                        ? `<span class="muted" style="font-size: 11px;">—</span>`
+                        : enabledPerms
+                            .map(
+                              (k) => `<span class="perm-chip ${k === 'canAccessDevTools' ? 'is-dev' : ''}">${escapeHtml(t(ui.lang, `perms.${k}`))}</span>`
+                            )
+                            .join('')
+                    }
+                  </div>
+                  <div class="row-wrap" style="gap: 6px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--border);">
+                    ${
+                      canManageTarget
+                        ? `<button type="button" class="btn btn-primary btn-sm" data-open-user-perms="${u.entityType}:${u.id}">${escapeHtml(t(ui.lang, 'editPermissionsBtn'))}</button>
+                           <button type="button" class="btn btn-sm" ${editAttr}>${escapeHtml(t(ui.lang, 'editBtn'))}</button>
+                           ${
+                             !u.isSuperior
+                               ? `<button type="button" class="btn btn-sm" data-toggle-user-active="${u.entityType}:${u.id}" data-next-active="${!u.active}">
+                                    ${escapeHtml(u.active ? t(ui.lang, 'suspendAccountBtn') : t(ui.lang, 'activateAccountBtn'))}
+                                  </button>
+                                  <button type="button" class="btn-danger-ghost" ${delAttr}>${escapeHtml(t(ui.lang, 'deleteBtn'))}</button>`
+                               : ''
+                           }`
+                        : `<span class="muted" style="font-size: 11.5px;">🔒 ${escapeHtml(t(ui.lang, 'superiorProtectedHint'))}</span>`
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+
+      <!-- 3. User Category Colors & Names Customizer -->
+      <form class="card" id="admin-category-colors-form">
+        <div class="card-header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="card-title">${escapeHtml(t(ui.lang, 'adminCatColorsTitle'))}</h2>
+            <div class="muted" style="font-size: 12px; margin-top: 2px;">${escapeHtml(t(ui.lang, 'adminCatColorsHint'))}</div>
+          </div>
+          <div class="row-wrap" style="gap: 6px;">
+            <button type="button" class="btn btn-sm" id="reset-category-colors-btn">${escapeHtml(t(ui.lang, 'resetCategoryColorsBtn'))}</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="save-category-colors-btn">${escapeHtml(t(ui.lang, 'saveCategoryColorsBtn'))}</button>
+          </div>
+        </div>
+        <div class="admin-cat-grid">
+          ${USER_CATEGORY_ORDER.map((catId) => {
+            const cat = getUserCategory(state, catId);
+            return `
+              <div class="admin-cat-card" style="border-top: 3px solid ${escapeHtml(cat.color)};">
+                <div class="row-between" style="gap: 6px;">
+                  ${renderUserCategoryBadge(catId)}
+                  <span class="muted" style="font-size: 11.5px; font-weight: 700;">L${cat.level} · ${countsByCat[catId] || 0}</span>
+                </div>
+                <div class="admin-color-pickers">
+                  <label class="admin-color-field">
+                    <span>${escapeHtml(t(ui.lang, 'catColorTextLabel'))}</span>
+                    <input type="color" id="cat-color-${catId}" value="${escapeHtml(cat.color)}" />
+                  </label>
+                  <label class="admin-color-field">
+                    <span>${escapeHtml(t(ui.lang, 'catColorBgLabel'))}</span>
+                    <input type="color" id="cat-bg-${catId}" value="${escapeHtml(cat.bgColor)}" />
+                  </label>
+                </div>
+                <div class="form-field">
+                  <label for="cat-ar-${catId}">${escapeHtml(t(ui.lang, 'catNameArLabel'))}</label>
+                  <input id="cat-ar-${catId}" class="input" value="${escapeHtml(cat.labelAr)}" style="padding: 6px 8px; font-size: 12.5px;" />
+                </div>
+                <div class="form-field">
+                  <label for="cat-en-${catId}">${escapeHtml(t(ui.lang, 'catNameEnLabel'))}</label>
+                  <input id="cat-en-${catId}" class="input" dir="ltr" value="${escapeHtml(cat.labelEn)}" style="padding: 6px 8px; font-size: 12.5px;" />
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </form>
+
+      <!-- 4. Exclusive Developer Code, Links & Sync Portal (Superior Only) -->
+      ${devPortalMarkup}
     </section>
   `;
 }
@@ -3605,6 +3882,7 @@ function renderModals() {
   }
 
   if (m.type === 'cloudSync') {
+    if (!isSuperiorUser(ui.authUser)) return '';
     const saved = loadCloudConfig() || { url: '', anonKey: '', roomId: 'itqan_main' };
     const isLive = ui.cloudStatus.status === 'connected';
     const shareUrl = saved.url && saved.anonKey ? encodeCloudSyncLink(saved, `${window.location.origin}${window.location.pathname}`) : '';
@@ -3741,6 +4019,7 @@ function renderModals() {
   }
 
   if (m.type === 'dbBackup') {
+    if (!isSuperiorUser(ui.authUser)) return '';
     const bak = state.backupSettings || {};
     const gh = loadGithubDbConfig();
     const snaps = ui.backupModalSnapshots || [];
@@ -3939,6 +4218,103 @@ function renderModals() {
       </div>
     `;
   }
+  if (m.type === 'userPermissions') {
+    if (!isAdminUser(ui.authUser)) return '';
+    const target = getAllCategorizedUsers(state).find((u) => u.entityType === m.entityType && u.id === m.id);
+    if (!target) return '';
+    const isSupTarget = target.isSuperior;
+    const isActorSuperior = isSuperiorUser(ui.authUser);
+    const canChangeLevel = !isSupTarget && (target.entityType === 'supervisor' || target.entityType === 'teacher');
+    const currentRegions = new Set((target.regions || []).map(normalizeRegion));
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 600px;">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">🔐 ${escapeHtml(t(ui.lang, 'permissionsModalTitle'))}</h3>
+              <div class="row-wrap" style="margin-top:4px; gap:6px;">
+                <strong>${escapeHtml(ui.lang === 'ar' ? target.nameAr : target.nameEn)}</strong>
+                ${renderUserCategoryBadge(target)}
+                <span class="muted" dir="ltr" style="font-family:monospace; font-size:12px;">(${escapeHtml(target.username)})</span>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm" id="close-modal-btn">${escapeHtml(t(ui.lang, 'close'))}</button>
+          </div>
+          ${
+            isSupTarget && !isActorSuperior
+              ? `<p class="muted" style="margin:0 0 12px;">${escapeHtml(t(ui.lang, 'superiorProtectedHint'))}</p>`
+              : `<form id="user-permissions-form" class="stack-sm">
+                  ${
+                    canChangeLevel
+                      ? `<div class="form-field">
+                           <label for="perm-target-level">${escapeHtml(t(ui.lang, 'targetRoleLevelLabel'))}</label>
+                           <select id="perm-target-level" class="select">
+                             <option value="1" ${target.level === 1 ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'userLevels.1'))}</option>
+                             <option value="2" ${target.level === 2 ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'userLevels.2'))}</option>
+                             <option value="3" ${target.level === 3 ? 'selected' : ''}>${escapeHtml(t(ui.lang, 'userLevels.3'))}</option>
+                           </select>
+                         </div>`
+                      : ''
+                  }
+                  <div class="form-field" id="perm-regions-wrap" style="${target.level === 2 ? '' : 'display:none;'}">
+                    <label>${escapeHtml(t(ui.lang, 'assignedRegionsLabel'))}</label>
+                    <div class="row-wrap" style="gap: 8px;">
+                      ${REGIONS.map(
+                        (r) => `
+                          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer; padding:4px 8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">
+                            <input type="checkbox" name="perm-region" value="${r.id}" ${currentRegions.has(r.id) ? 'checked' : ''} />
+                            <span>${escapeHtml(ui.lang === 'ar' ? r.ar : r.en)}</span>
+                          </label>
+                        `
+                      ).join('')}
+                    </div>
+                  </div>
+                  <div class="form-field" id="perm-circle-wrap" style="${target.level === 3 || target.level === 4 ? '' : 'display:none;'}">
+                    <label for="perm-circle-select">${escapeHtml(t(ui.lang, 'circleLabel'))}</label>
+                    <select id="perm-circle-select" class="select">
+                      <option value="">${escapeHtml(t(ui.lang, 'unassigned'))}</option>
+                      ${(state.circles || [])
+                        .map((c) => `<option value="${c.id}" ${target.circleId === c.id ? 'selected' : ''}>${escapeHtml(getCircleName(c))} (${escapeHtml(regionText(c.region))})</option>`)
+                        .join('')}
+                    </select>
+                  </div>
+                  ${
+                    !isSupTarget
+                      ? `<label class="perm-checkbox-row" style="margin-top:4px;">
+                           <input type="checkbox" id="perm-account-active" ${target.active ? 'checked' : ''} />
+                           <span><strong>${escapeHtml(t(ui.lang, 'accountStatusLabel'))}</strong></span>
+                         </label>`
+                      : ''
+                  }
+                  <div>
+                    <div style="font-weight:700; font-size:13px; margin:6px 0;">${escapeHtml(t(ui.lang, 'permissionsChecklistTitle'))}</div>
+                    <div class="perm-checkbox-list">
+                      ${PERMISSION_KEYS.map((k) => {
+                        const isDevKey = k === 'canAccessDevTools';
+                        const checked = isDevKey ? isSupTarget : Boolean(target.permissions?.[k]);
+                        const disabled = isDevKey || isSupTarget;
+                        return `
+                          <label class="perm-checkbox-row ${disabled ? 'is-locked' : ''}">
+                            <input type="checkbox" id="perm-chk-${k}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+                            <span>
+                              <span>${escapeHtml(t(ui.lang, `perms.${k}`))}</span>
+                              ${isDevKey ? `<span class="muted" style="display:block; font-size:11px;">${escapeHtml(t(ui.lang, 'devToolsSuperiorOnlyNote'))}</span>` : ''}
+                            </span>
+                          </label>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                  <div class="row-wrap" style="justify-content: flex-end; margin-top: 8px;">
+                    <button type="button" class="btn" id="close-modal-btn-2">${escapeHtml(t(ui.lang, 'cancel'))}</button>
+                    <button type="submit" class="btn btn-primary">${escapeHtml(t(ui.lang, 'save'))}</button>
+                  </div>
+                </form>`
+          }
+        </div>
+      </div>
+    `;
+  }
   return '';
 }
 
@@ -3963,6 +4339,7 @@ function render() {
   let body = '';
   if (ui.role === 'teacher') body = renderTeacherView();
   else if (ui.role === 'supervisor') body = renderSupervisorView();
+  else if (ui.role === 'adminUsers') body = renderAdminUsersView();
   else if (ui.role === 'student') body = renderStudentView();
   else if (ui.role === 'parent') body = renderParentView();
   else if (ui.role === 'mushaf') body = renderMushafView();
@@ -4955,8 +5332,25 @@ function bindEvents() {
   document.getElementById('open-add-teacher-btn')?.addEventListener('click', () => { ui.modal = { type: 'teacher', mode: 'add' }; render(); });
   document.getElementById('open-send-center-report-btn')?.addEventListener('click', () => { ui.modal = { type: 'sendReport', studentId: '', recipientType: 'user' }; render(); });
 
-  document.querySelectorAll('[data-edit-supervisor]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'editSupervisor', id: btn.dataset.editSupervisor }; render(); }));
-  document.querySelectorAll('[data-del-supervisor]').forEach((btn) => btn.addEventListener('click', () => { const sp = (state.supervisors || []).find((x) => x.id === btn.dataset.delSupervisor); if (sp) { ui.modal = { type: 'confirmDelete', entity: 'supervisor', id: sp.id, name: ui.lang === 'ar' ? sp.nameAr : sp.nameEn }; render(); } }));
+  document.querySelectorAll('[data-edit-supervisor]').forEach((btn) => btn.addEventListener('click', () => {
+    const sp = (state.supervisors || []).find((x) => x.id === btn.dataset.editSupervisor);
+    if (sp && (Number(sp.level) === 0 || sp.isSuperior) && !isSuperiorUser(ui.authUser)) {
+      showToast(t(ui.lang, 'devAccessDeniedToast'));
+      return;
+    }
+    ui.modal = { type: 'editSupervisor', id: btn.dataset.editSupervisor };
+    render();
+  }));
+  document.querySelectorAll('[data-del-supervisor]').forEach((btn) => btn.addEventListener('click', () => {
+    const sp = (state.supervisors || []).find((x) => x.id === btn.dataset.delSupervisor);
+    if (!sp) return;
+    if (Number(sp.level) === 0 || sp.isSuperior) {
+      showToast(t(ui.lang, 'devAccessDeniedToast'));
+      return;
+    }
+    ui.modal = { type: 'confirmDelete', entity: 'supervisor', id: sp.id, name: ui.lang === 'ar' ? sp.nameAr : sp.nameEn };
+    render();
+  }));
   document.querySelectorAll('[data-move-circle-student]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'moveCircle', studentId: btn.dataset.moveCircleStudent }; render(); }));
   document.querySelectorAll('[data-send-report-student]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'sendReport', studentId: btn.dataset.sendReportStudent, recipientType: 'parent' }; render(); }));
   document.querySelectorAll('[data-send-report-user]').forEach((btn) => btn.addEventListener('click', () => { ui.modal = { type: 'sendReport', studentId: '', recipientType: 'user', recipientUserId: btn.dataset.sendReportUser }; render(); }));
@@ -5045,7 +5439,7 @@ function bindEvents() {
     const regions = level === 1
       ? [...ALL_REGION_IDS]
       : Array.from(document.querySelectorAll('input[name="sup-region"]:checked')).map((el) => el.value);
-    updateSupervisor(state, ui.modal.id, {
+    const updated = updateSupervisor(state, ui.modal.id, {
       level,
       regions: regions.length ? regions : ['center'],
       nameAr: document.getElementById('sup-ar').value.trim(),
@@ -5054,7 +5448,8 @@ function bindEvents() {
       password: document.getElementById('sup-pass').value.trim(),
       email: document.getElementById('sup-email').value.trim(),
       whatsapp: document.getElementById('sup-whatsapp').value.trim(),
-    });
+    }, ui.authUser);
+    if (!updated) { ui.modal = null; showToast(t(ui.lang, 'devAccessDeniedToast')); render(); return; }
     refreshCurrentAuthUserFromState();
     await saveState(state); ui.modal = null; showToast(t(ui.lang, 'savedChangesToast')); render();
   });
@@ -5203,8 +5598,16 @@ function bindEvents() {
   document.getElementById('confirm-delete-btn')?.addEventListener('click', async () => {
     const m = ui.modal; if (!m) return;
     if (m.entity === 'supervisor') {
-      const res = deleteSupervisor(state, m.id);
-      if (!res.ok) { ui.modal = null; showToast(t(ui.lang, 'cannotDeleteLastTopSup')); render(); return; }
+      const res = deleteSupervisor(state, m.id, ui.authUser);
+      if (!res.ok) {
+        ui.modal = null;
+        const msg = (res.reason === 'cannot_delete_superior' || res.reason === 'unauthorized')
+          ? t(ui.lang, 'devAccessDeniedToast')
+          : t(ui.lang, 'cannotDeleteLastTopSup');
+        showToast(msg);
+        render();
+        return;
+      }
       await saveState(state); showToast(t(ui.lang, 'supervisorDeletedToast'));
     } else if (m.entity === 'student') {
       const st = state.students.find((s) => s.id === m.id);
@@ -5225,8 +5628,13 @@ function bindEvents() {
     }
     ui.modal = null; render();
   });
-  document.getElementById('open-cloud-sync-btn')?.addEventListener('click', () => { ui.modal = { type: 'cloudSync' }; render(); });
+  document.getElementById('open-cloud-sync-btn')?.addEventListener('click', () => {
+    if (!isSuperiorUser(ui.authUser)) { showToast(t(ui.lang, 'devAccessDeniedToast')); return; }
+    ui.modal = { type: 'cloudSync' };
+    render();
+  });
   const openBackupModal = async () => {
+    if (!isSuperiorUser(ui.authUser)) { showToast(t(ui.lang, 'devAccessDeniedToast')); return; }
     try { ui.storageStatus = await requestPersistentStorage(); } catch {}
     try { ui.backupModalSnapshots = await listDailySnapshots(); } catch { ui.backupModalSnapshots = []; }
     ui.modal = { type: 'dbBackup' };
@@ -5239,6 +5647,129 @@ function bindEvents() {
   document.getElementById('banner-dismiss-backup-btn')?.addEventListener('click', () => {
     ui.eodBannerDismissedDate = todayIso();
     render();
+  });
+
+  // Admin Users Control Page & Category Color Customizer bindings
+  document.querySelectorAll('[data-admin-cat-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.adminCatFilter = btn.dataset.adminCatFilter || 'all';
+      render();
+    });
+  });
+  const adminSearchEl = document.getElementById('admin-user-search-input');
+  if (adminSearchEl) {
+    adminSearchEl.addEventListener('input', (e) => {
+      const pos = e.target.selectionStart;
+      ui.adminUserSearch = e.target.value;
+      render();
+      const restored = document.getElementById('admin-user-search-input');
+      if (restored) {
+        restored.focus();
+        try { restored.setSelectionRange(pos, pos); } catch {}
+      }
+    });
+  }
+  document.getElementById('admin-category-colors-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!isAdminUser(ui.authUser)) return;
+    for (const catId of USER_CATEGORY_ORDER) {
+      const color = document.getElementById(`cat-color-${catId}`)?.value;
+      const bgColor = document.getElementById(`cat-bg-${catId}`)?.value;
+      const labelAr = document.getElementById(`cat-ar-${catId}`)?.value;
+      const labelEn = document.getElementById(`cat-en-${catId}`)?.value;
+      updateUserCategory(state, catId, { color, bgColor, labelAr, labelEn });
+    }
+    await saveState(state);
+    showToast(t(ui.lang, 'catColorsSavedToast'));
+    render();
+  });
+  document.getElementById('reset-category-colors-btn')?.addEventListener('click', async () => {
+    if (!isAdminUser(ui.authUser)) return;
+    resetUserCategories(state);
+    await saveState(state);
+    showToast(t(ui.lang, 'catColorsResetToast'));
+    render();
+  });
+  document.querySelectorAll('[data-open-user-perms]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isAdminUser(ui.authUser)) return;
+      const [entityType, id] = String(btn.dataset.openUserPerms || '').split(':');
+      if (!entityType || !id) return;
+      ui.modal = { type: 'userPermissions', entityType, id };
+      render();
+    });
+  });
+  document.querySelectorAll('[data-toggle-user-active]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!isAdminUser(ui.authUser)) return;
+      const [entityType, id] = String(btn.dataset.toggleUserActive || '').split(':');
+      const nextActive = btn.dataset.nextActive === 'true';
+      const res = updateUserPermissionsAndRole(state, ui.authUser, { entityType, id, active: nextActive });
+      if (!res.ok) {
+        showToast(res.reason || 'Error');
+        return;
+      }
+      await saveState(state);
+      showToast(t(ui.lang, 'permissionsUpdatedToast'));
+      render();
+    });
+  });
+  document.getElementById('perm-target-level')?.addEventListener('change', (e) => {
+    const lvl = Number(e.target.value);
+    const regWrap = document.getElementById('perm-regions-wrap');
+    const cirWrap = document.getElementById('perm-circle-wrap');
+    if (regWrap) regWrap.style.display = lvl === 2 ? '' : 'none';
+    if (cirWrap) cirWrap.style.display = lvl === 3 || lvl === 4 ? '' : 'none';
+  });
+  document.getElementById('user-permissions-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!isAdminUser(ui.authUser) || ui.modal?.type !== 'userPermissions') return;
+    const { entityType, id } = ui.modal;
+    const targetLevelEl = document.getElementById('perm-target-level');
+    const targetLevel = targetLevelEl ? Number(targetLevelEl.value) : undefined;
+    const regions = Array.from(document.querySelectorAll('input[name="perm-region"]:checked')).map((el) => el.value);
+    const circleId = document.getElementById('perm-circle-select')?.value || '';
+    const active = document.getElementById('perm-account-active') ? Boolean(document.getElementById('perm-account-active').checked) : true;
+    const permissions = {};
+    for (const k of PERMISSION_KEYS) {
+      const box = document.getElementById(`perm-chk-${k}`);
+      if (box) permissions[k] = Boolean(box.checked);
+    }
+    const res = updateUserPermissionsAndRole(state, ui.authUser, {
+      entityType,
+      id,
+      targetLevel,
+      regions,
+      circleId,
+      active,
+      permissions,
+    });
+    if (!res.ok) {
+      showToast(res.reason === 'cannot_demote_last_top_supervisor' ? t(ui.lang, 'cannotDeleteLastTopSup') : (res.reason || 'Error'));
+      return;
+    }
+    refreshCurrentAuthUserFromState();
+    await saveState(state);
+    ui.modal = null;
+    showToast(t(ui.lang, 'permissionsUpdatedToast'));
+    render();
+  });
+
+  // Exclusive Superior Developer Portal quick actions
+  document.getElementById('dev-open-db-sync-btn')?.addEventListener('click', openBackupModal);
+  document.getElementById('dev-open-cloud-sync-btn')?.addEventListener('click', () => {
+    if (!isSuperiorUser(ui.authUser)) { showToast(t(ui.lang, 'devAccessDeniedToast')); return; }
+    ui.modal = { type: 'cloudSync' };
+    render();
+  });
+  document.getElementById('dev-toggle-offline-btn')?.addEventListener('click', () => {
+    if (!isSuperiorUser(ui.authUser)) return;
+    ui.simulatedOffline = !ui.simulatedOffline;
+    render();
+  });
+  document.getElementById('dev-download-json-btn')?.addEventListener('click', () => {
+    if (!isSuperiorUser(ui.authUser)) return;
+    exportFullBackupJson();
   });
 
   document.getElementById('request-persist-storage-btn')?.addEventListener('click', async () => {
@@ -5341,6 +5872,7 @@ function bindEvents() {
   });
 
   document.getElementById('db-saved-pill')?.addEventListener('click', async () => {
+    if (!isSuperiorUser(ui.authUser)) return;
     ui.backupModalSnapshots = await listDailySnapshots();
     ui.modal = { type: 'dbBackup' };
     render();

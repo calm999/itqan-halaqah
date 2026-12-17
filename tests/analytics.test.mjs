@@ -39,6 +39,14 @@ import {
   authenticateUser,
   getScopedData,
   canEditStudentProgress,
+  isSuperiorUser,
+  isAdminUser,
+  hasPermission,
+  getUserCategory,
+  updateUserCategory,
+  resetUserCategories,
+  getAllCategorizedUsers,
+  updateUserPermissionsAndRole,
   addExam,
   createSupervisorRequest,
   resolveSupervisorRequest,
@@ -738,6 +746,89 @@ test('Remote GitHub/Supabase sync reconciliation respects demo seeds and preserv
   assert.equal(reloaded.supervisors.some((s) => s.username === 'Ali954'), false);
   assert.equal(reloaded.supervisors.some((s) => s.username === 'Ali522'), false);
   assert.equal(reloaded.supervisors.some((s) => s.username === 'Ali999'), true);
+});
+
+test('Superior Admin (ahmad999/999) exclusive dev tools, category colors, permissions, suspension, and role promotion', () => {
+  const state = createSeedState();
+
+  // 1. Superior user authenticates as Level 0 with exclusive dev tools
+  const supUser = authenticateUser(state, 'ahmad999', '999');
+  assert.ok(supUser);
+  assert.equal(supUser.level, 0);
+  assert.equal(isSuperiorUser(supUser), true);
+  assert.equal(isAdminUser(supUser), true);
+  assert.equal(hasPermission(supUser, 'canAccessDevTools'), true);
+
+  // 2. Level 1 Top Supervisor is an Admin User but NEVER has dev tools access
+  const topSup = authenticateUser(state, 'Ali954', '777');
+  assert.ok(topSup);
+  assert.equal(topSup.level, 1);
+  assert.equal(isSuperiorUser(topSup), false);
+  assert.equal(isAdminUser(topSup), true);
+  assert.equal(hasPermission(topSup, 'canAccessDevTools'), false);
+
+  // 3. Non-Superior admin CANNOT edit, change permissions on, or delete ahmad999
+  const badEdit = updateSupervisor(state, 'sup_ahmad999', { password: '000' }, topSup);
+  assert.equal(badEdit, null);
+  const badPerm = updateUserPermissionsAndRole(state, topSup, { entityType: 'supervisor', id: 'sup_ahmad999', active: false });
+  assert.equal(badPerm.ok, false);
+  assert.equal(badPerm.reason, 'cannot_modify_superior');
+  const badDel = deleteSupervisor(state, 'sup_ahmad999', topSup);
+  assert.equal(badDel.ok, false);
+  assert.equal(badDel.reason, 'cannot_delete_superior');
+
+  // 4. Legacy database migration automatically adds ahmad999 without wiping existing users
+  const legacyState = JSON.parse(JSON.stringify(state));
+  legacyState.supervisors = legacyState.supervisors.filter((s) => Number(s.level) !== 0 && !s.isSuperior);
+  const migrated = normalizeState(legacyState);
+  assert.ok(migrated.supervisors.some((s) => s.username === 'ahmad999' && Number(s.level) === 0));
+
+  // 5. Category colors & labels customize and reset cleanly
+  updateUserCategory(state, 'teacher', { color: '#be123c', bgColor: '#ffe4e6', labelAr: 'معلم مميز', labelEn: 'Lead Teacher' });
+  const customCat = getUserCategory(state, 'teacher');
+  assert.equal(customCat.color, '#be123c');
+  assert.equal(customCat.bgColor, '#ffe4e6');
+  assert.equal(customCat.labelAr, 'معلم مميز');
+  resetUserCategories(state);
+  assert.equal(getUserCategory(state, 'teacher').color, '#b45309');
+
+  // 6. All categorized users appear sorted by level (0 -> 1 -> 3 -> 4)
+  const allUsers = getAllCategorizedUsers(state);
+  assert.equal(allUsers[0].username, 'ahmad999');
+  assert.equal(allUsers[0].categoryId, 'superior');
+  assert.ok(allUsers.some((u) => u.categoryId === 'top_supervisor'));
+  assert.ok(allUsers.some((u) => u.categoryId === 'teacher'));
+  assert.ok(allUsers.some((u) => u.categoryId === 'student'));
+
+  // 7. Suspending a teacher blocks sign-in; trying to grant canAccessDevTools to non-superior is stripped
+  const t1 = state.teachers[0];
+  const suspRes = updateUserPermissionsAndRole(state, topSup, {
+    entityType: 'teacher',
+    id: t1.id,
+    active: false,
+    permissions: { canManageUsers: true, canAccessDevTools: true },
+  });
+  assert.equal(suspRes.ok, true);
+  assert.equal(authenticateUser(state, t1.username, t1.password), null);
+  assert.equal(t1.permissions.canManageUsers, true);
+  assert.equal(t1.permissions.canAccessDevTools, false);
+
+  // 8. Re-activating & promoting Teacher -> Level 2 Regional Supervisor works cleanly
+  const promRes = updateUserPermissionsAndRole(state, supUser, {
+    entityType: 'teacher',
+    id: t1.id,
+    targetLevel: 2,
+    regions: ['north', 'west'],
+    active: true,
+  });
+  assert.equal(promRes.ok, true);
+  assert.equal(promRes.entityType, 'supervisor');
+  const promotedAuth = authenticateUser(state, t1.username, t1.password);
+  assert.ok(promotedAuth);
+  assert.equal(promotedAuth.role, 'supervisor');
+  assert.equal(promotedAuth.level, 2);
+  assert.deepEqual(promotedAuth.regions, ['north', 'west']);
+  assert.ok(getAllCategorizedUsers(state).some((u) => u.categoryId === 'regional_supervisor' && u.username === t1.username));
 });
 
 
