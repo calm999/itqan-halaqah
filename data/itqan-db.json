@@ -41,7 +41,7 @@
       "level": 3,
       "email": "",
       "whatsapp": "",
-      "active": true,
+      "active": false,
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": false,
@@ -1445,11 +1445,11 @@
     "lastBackupDate": "",
     "lastBackupSentAt": "",
     "lastBackupStatus": "",
-    "lastGithubCommitAt": "2026-12-17T14:37:33.792Z"
+    "lastGithubCommitAt": "2026-12-17T14:37:45.183Z"
   },
   "backupLogs": [],
-  "updatedAt": "2026-12-17T14:37:41.903Z",
-  "revision": 8,
+  "updatedAt": "2026-12-17T14:37:45.183Z",
+  "revision": 9,
   "isDemoSeed": false,
   "userCategories": {
     "superior": {
@@ -1493,5 +1493,5 @@
       "bgColor": "#ccfbf1"
     }
   },
-  "exportedAt": "2026-12-17T14:37:43.594Z"
+  "exportedAt": "2026-12-17T14:37:46.522Z"
 }
