@@ -11,18 +11,28 @@ create table if not exists public.itqan_sync (
   updated_by text default ''
 );
 
+-- Required table & schema privileges for Supabase Publishable / Anon API keys
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.itqan_sync to anon, authenticated;
+
 alter table public.itqan_sync enable row level security;
 
--- Allow read/write via your project's public anon key scoped by room_id
+-- Allow read/write via your project's public publishable/anon key scoped by room_id
 drop policy if exists "itqan_sync_all" on public.itqan_sync;
 create policy "itqan_sync_all"
   on public.itqan_sync
   for all
+  to anon, authenticated
   using (true)
   with check (true);
 
--- Enable live WebSocket broadcasts for this table
-alter publication supabase_realtime add table public.itqan_sync;
+-- Enable live WebSocket broadcasts for this table (safe to re-run)
+do $$
+begin
+  alter publication supabase_realtime add table public.itqan_sync;
+exception when duplicate_object then
+  null;
+end $$;
 `;
 
 export function loadCloudConfig() {
@@ -119,12 +129,16 @@ export function createCloudSyncController({ onRemoteState, onStatusChange } = {}
   }
 
   function restHeaders() {
-    return {
+    const headers = {
       apikey: config.anonKey,
-      Authorization: `Bearer ${config.anonKey}`,
       'Content-Type': 'application/json',
       Prefer: 'resolution=merge-duplicates,return=representation',
     };
+    // Only send Authorization Bearer for legacy JWT keys (eyJ...); new sb_publishable_ keys authenticate via apikey header
+    if (!String(config.anonKey || '').startsWith('sb_publishable_')) {
+      headers.Authorization = `Bearer ${config.anonKey}`;
+    }
+    return headers;
   }
 
   async function pullState() {

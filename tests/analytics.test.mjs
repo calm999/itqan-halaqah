@@ -423,6 +423,7 @@ test('Quran audio file matcher links numbered/Arabic/English audio files to Sura
 test('Real-time Cloud Sync link encoding/decoding and Supabase schema are valid', async () => {
   const { encodeCloudSyncLink, decodeCloudSyncToken, SUPABASE_SETUP_SQL } = await import('../js/cloud-sync.js');
   assert.ok(SUPABASE_SETUP_SQL.includes('create table if not exists public.itqan_sync'));
+  assert.ok(SUPABASE_SETUP_SQL.includes('grant select, insert, update, delete on table public.itqan_sync to anon, authenticated'));
   assert.ok(SUPABASE_SETUP_SQL.includes('supabase_realtime'));
 
   const link = encodeCloudSyncLink(

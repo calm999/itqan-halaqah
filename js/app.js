@@ -132,7 +132,7 @@ import {
   recordBackupLog,
 } from './backup.js';
 
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -3895,7 +3895,7 @@ function renderModals() {
           </div>
           <p class="muted" style="margin: 0 0 12px;">${escapeHtml(t(ui.lang, 'cloudModalDesc'))}</p>
           <div class="row-wrap" style="margin-bottom: 12px; justify-content: space-between;">
-            <span class="badge ${isLive ? 'badge-excellent' : ui.cloudStatus.status === 'error' ? 'badge-atRisk' : 'badge-good'}">
+            <span class="badge ${isLive ? 'badge-excellent' : ui.cloudStatus.status === 'error' ? 'badge-atRisk' : 'badge-good'}" style="white-space:normal; word-break:break-word; line-height:1.45; max-width:100%;">
               ${escapeHtml(isLive ? t(ui.lang, 'cloudConnected') : ui.cloudStatus.status === 'error' ? `${t(ui.lang, 'cloudError')}: ${ui.cloudStatus.lastError}` : t(ui.lang, 'cloudDisconnected'))}
             </span>
             ${
