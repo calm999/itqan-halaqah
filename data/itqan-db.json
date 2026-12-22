@@ -1,134 +1,14 @@
 {
-  "version": 6,
-  "supervisor": {
-    "id": "sup_1",
-    "role": "supervisor",
-    "username": "ali ali",
-    "password": "777",
-    "nameAr": "علي علي",
-    "nameEn": "Ali Ali"
-  },
-  "teachers": [
-    {
-      "id": "t1",
-      "nameAr": "الشيخ عبد الله المنصور",
-      "nameEn": "Sheikh Abdullah Al-Mansour",
-      "specialty": "إجازة برواية حفص",
-      "username": "abdullah",
-      "password": "123",
-      "level": 3,
-      "email": "",
-      "whatsapp": "",
-      "active": true,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": true,
-        "canManageExams": true,
-        "canExportImport": false,
-        "canSendReports": true,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
-    },
-    {
-      "id": "t3",
-      "nameAr": "عرفات عادل",
-      "nameEn": "Arafat adel",
-      "specialty": "إجازة في التجويد والقراءات",
-      "username": "arafat",
-      "password": "124",
-      "level": 3,
-      "email": "",
-      "whatsapp": "",
-      "active": true,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": true,
-        "canManageExams": true,
-        "canExportImport": false,
-        "canSendReports": true,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
-    },
-    {
-      "id": "t4",
-      "nameAr": "محمد الأشقر",
-      "nameEn": "ashqar",
-      "specialty": "إجازة في التجويد والقراءات",
-      "username": "ashqar",
-      "password": "125",
-      "level": 3,
-      "email": "",
-      "whatsapp": "",
-      "active": true,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": true,
-        "canManageExams": true,
-        "canExportImport": false,
-        "canSendReports": true,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
-    },
-    {
-      "id": "t5",
-      "nameAr": "محمد الأشقر2",
-      "nameEn": "t5",
-      "specialty": "",
-      "username": "t5",
-      "password": "123",
-      "level": 3,
-      "email": "",
-      "whatsapp": "",
-      "active": true,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": true,
-        "canManageExams": true,
-        "canExportImport": false,
-        "canSendReports": true,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
-    },
-    {
-      "id": "t_auto_1796908645170_2",
-      "nameAr": "الأستاذة محسن",
-      "nameEn": "الأستاذة محسن",
-      "specialty": "",
-      "username": "teacher_6",
-      "password": "123",
-      "level": 3,
-      "email": "",
-      "whatsapp": "",
-      "active": true,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": true,
-        "canManageExams": true,
-        "canExportImport": false,
-        "canSendReports": true,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
-    }
-  ],
+  "exams": [],
   "circles": [
     {
       "id": "c1",
       "nameAr": "حلقة أبي بكر الصديق",
       "nameEn": "Abu Bakr As-Siddiq Circle",
-      "teacherId": "t1",
+      "region": "north",
       "teacherAr": "الشيخ عبد الله المنصور",
       "teacherEn": "Sheikh Abdullah Al-Mansour",
-      "region": "north",
+      "teacherId": "t1",
       "teacherIds": [
         "t1"
       ],
@@ -142,10 +22,10 @@
       "id": "c2",
       "nameAr": "حلقة خديجة بنت خويلد",
       "nameEn": "Khadijah bint Khuwaylid Circle",
-      "teacherId": "t_auto_1796908645170_2",
+      "region": "center",
       "teacherAr": "الأستاذة محسن",
       "teacherEn": "الأستاذة محسن",
-      "region": "center",
+      "teacherId": "t_auto_1796908645170_2",
       "teacherIds": [
         "t_auto_1796908645170_2"
       ],
@@ -159,10 +39,10 @@
       "id": "c3",
       "nameAr": "حلقة عمر بن عبدالعزيز",
       "nameEn": "حلقة عمر بن عبدالعزيز",
-      "teacherId": "t3",
+      "region": "center",
       "teacherAr": "عرفات عادل",
       "teacherEn": "Arafat adel",
-      "region": "center",
+      "teacherId": "t3",
       "teacherIds": [
         "t3"
       ],
@@ -176,10 +56,10 @@
       "id": "c_1796908704014_980",
       "nameAr": "حلقة عبدالسلام",
       "nameEn": "Abdulsalam Ciecle",
-      "teacherId": "t5",
+      "region": "center",
       "teacherAr": "محمد الأشقر2",
       "teacherEn": "t5",
-      "region": "center",
+      "teacherId": "t5",
       "teacherIds": [
         "t5"
       ],
@@ -190,32 +70,616 @@
       }
     }
   ],
+  "version": 6,
+  "requests": [],
+  "revision": 12,
+  "sessions": [
+    {
+      "id": "sess_1797429442396_95k6",
+      "juz": 29,
+      "date": "2026-12-16",
+      "type": "hifz",
+      "notes": "",
+      "endPage": 566,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 0,
+        "memoryGap": 1,
+        "selfCorrection": 1
+      },
+      "surahNum": 68,
+      "startPage": 566,
+      "studentId": "st7",
+      "ayahErrors": [
+        {
+          "key": "68:48",
+          "page": 566,
+          "type": "memoryGap",
+          "ayahNum": 48,
+          "surahNum": 68
+        },
+        {
+          "key": "68:50",
+          "page": 566,
+          "type": "selfCorrection",
+          "ayahNum": 50,
+          "surahNum": 68
+        }
+      ],
+      "syncStatus": "synced",
+      "markedAyahs": {
+        "68:48": "memoryGap",
+        "68:50": "selfCorrection"
+      },
+      "isSubstitute": false,
+      "pagesRecited": 2,
+      "recordedById": "t3",
+      "recordedByName": "عرفات عادل"
+    },
+    {
+      "id": "sess_1796997865867_g4wg",
+      "juz": 29,
+      "date": "2026-12-11",
+      "type": "hifz",
+      "notes": "",
+      "endPage": 562,
+      "mistakes": {
+        "linkage": 4,
+        "tajweed": 0,
+        "memoryGap": 3,
+        "selfCorrection": 0
+      },
+      "surahNum": 67,
+      "startPage": 562,
+      "studentId": "st7",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "isSubstitute": false,
+      "pagesRecited": 1,
+      "recordedById": "t3",
+      "recordedByName": "عرفات عادل"
+    },
+    {
+      "id": "sess_1796910526000_xgqb",
+      "juz": 29,
+      "date": "2026-12-10",
+      "type": "hifz",
+      "notes": "",
+      "endPage": 562,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 0
+      },
+      "surahNum": 67,
+      "startPage": 562,
+      "studentId": "st7",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "sess_1796910513479_isvc",
+      "juz": 29,
+      "date": "2026-12-10",
+      "type": "hifz",
+      "notes": "",
+      "endPage": 562,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 1,
+        "memoryGap": 1,
+        "selfCorrection": 2
+      },
+      "surahNum": 67,
+      "startPage": 562,
+      "studentId": "st7",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "s1",
+      "juz": 25,
+      "date": "2026-12-09",
+      "type": "hifz",
+      "notes": "إتقان مميز في سورة الشورى مع تلاوة هادئة",
+      "endPage": 489,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 42,
+      "startPage": 488,
+      "studentId": "st1",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s2",
+      "juz": 25,
+      "date": "2026-12-06",
+      "type": "hifz",
+      "notes": "ربط ممتاز بين الوجهين",
+      "endPage": 487,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 42,
+      "startPage": 486,
+      "studentId": "st1",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s3",
+      "juz": 26,
+      "date": "2026-12-02",
+      "type": "murajaah_near",
+      "notes": "مراجعة ثابتة لسورة الأحقاف",
+      "endPage": 505,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 2
+      },
+      "surahNum": 46,
+      "startPage": 502,
+      "studentId": "st1",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 4
+    },
+    {
+      "id": "s4",
+      "juz": 25,
+      "date": "2026-11-29",
+      "type": "hifz",
+      "notes": "تسميع متقن بلا فتح",
+      "endPage": 485,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 42,
+      "startPage": 484,
+      "studentId": "st1",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s5",
+      "juz": 25,
+      "date": "2026-11-25",
+      "type": "hifz",
+      "notes": "ممتاز",
+      "endPage": 483,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 0
+      },
+      "surahNum": 42,
+      "startPage": 483,
+      "studentId": "st1",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1.5
+    },
+    {
+      "id": "s6",
+      "juz": 25,
+      "date": "2026-11-21",
+      "type": "hifz",
+      "notes": "ختام سورة فصلت",
+      "endPage": 482,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 0
+      },
+      "surahNum": 41,
+      "startPage": 482,
+      "studentId": "st1",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "s7",
+      "juz": 4,
+      "date": "2026-12-09",
+      "type": "hifz",
+      "notes": "ما شاء الله تلاوة متقنة جداً",
+      "endPage": 73,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 3,
+      "startPage": 72,
+      "studentId": "st2",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s8",
+      "juz": 4,
+      "date": "2026-12-05",
+      "type": "hifz",
+      "notes": "ضبط رائع لأواخر آل عمران",
+      "endPage": 71,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 0
+      },
+      "surahNum": 3,
+      "startPage": 70,
+      "studentId": "st2",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s9",
+      "juz": 4,
+      "date": "2026-12-01",
+      "type": "hifz",
+      "notes": "تقدم ثابت ومستمر",
+      "endPage": 69,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 3,
+      "startPage": 68,
+      "studentId": "st2",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s10",
+      "juz": 4,
+      "date": "2026-11-26",
+      "type": "hifz",
+      "notes": "تسميع مثالي بدون أخطاء",
+      "endPage": 67,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 0
+      },
+      "surahNum": 3,
+      "startPage": 66,
+      "studentId": "st2",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s11",
+      "juz": 2,
+      "date": "2026-11-22",
+      "type": "murajaah_far",
+      "notes": "مراجعة الجزء الثاني بحضور ذهني عالٍ",
+      "endPage": 34,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 2,
+      "startPage": 30,
+      "studentId": "st2",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 5
+    },
+    {
+      "id": "s12",
+      "juz": 29,
+      "date": "2026-12-08",
+      "type": "hifz",
+      "notes": "يحتاج تكرار ربط الآيات قبل التسميع",
+      "endPage": 567,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 2,
+        "memoryGap": 2,
+        "selfCorrection": 1
+      },
+      "surahNum": 69,
+      "startPage": 567,
+      "studentId": "st3",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "s13",
+      "juz": 29,
+      "date": "2026-12-03",
+      "type": "hifz",
+      "notes": "تحسن بسيط في النصف الأول من السورة",
+      "endPage": 566,
+      "mistakes": {
+        "linkage": 2,
+        "tajweed": 1,
+        "memoryGap": 1,
+        "selfCorrection": 2
+      },
+      "surahNum": 69,
+      "startPage": 566,
+      "studentId": "st3",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "s14",
+      "juz": 29,
+      "date": "2026-11-27",
+      "type": "murajaah_near",
+      "notes": "توصية بمراجعة سورة الملك سماعياً",
+      "endPage": 563,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 2,
+        "memoryGap": 2,
+        "selfCorrection": 0
+      },
+      "surahNum": 67,
+      "startPage": 562,
+      "studentId": "st3",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 2
+    },
+    {
+      "id": "s15",
+      "juz": 29,
+      "date": "2026-11-21",
+      "type": "hifz",
+      "notes": "جيد مع الحاجة لمزيد من التكرار",
+      "endPage": 565,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 1,
+        "memoryGap": 1,
+        "selfCorrection": 1
+      },
+      "surahNum": 68,
+      "startPage": 565,
+      "studentId": "st3",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "s16",
+      "juz": 28,
+      "date": "2026-12-09",
+      "type": "hifz",
+      "notes": "حفظ جميل لسورة الصف",
+      "endPage": 552,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 61,
+      "startPage": 552,
+      "studentId": "st4",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1.5
+    },
+    {
+      "id": "s17",
+      "juz": 28,
+      "date": "2026-12-04",
+      "type": "hifz",
+      "notes": "انتباه بسيط للمدود المنفصلة",
+      "endPage": 551,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 1,
+        "memoryGap": 1,
+        "selfCorrection": 1
+      },
+      "surahNum": 60,
+      "startPage": 550,
+      "studentId": "st4",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1.5
+    },
+    {
+      "id": "s18",
+      "juz": 28,
+      "date": "2026-11-28",
+      "type": "hifz",
+      "notes": "ضبط ممتاز للمعاني",
+      "endPage": 549,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 2,
+        "memoryGap": 0,
+        "selfCorrection": 0
+      },
+      "surahNum": 60,
+      "startPage": 549,
+      "studentId": "st4",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "s19",
+      "juz": 28,
+      "date": "2026-11-23",
+      "type": "murajaah_near",
+      "notes": "مراجعة موفقة لسورة المجادلة",
+      "endPage": 544,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 2
+      },
+      "surahNum": 58,
+      "startPage": 542,
+      "studentId": "st4",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 3
+    },
+    {
+      "id": "s20",
+      "juz": 30,
+      "date": "2026-12-09",
+      "type": "hifz",
+      "notes": "حماس رائع في حفظ سورة الأعلى والغاشية",
+      "endPage": 592,
+      "mistakes": {
+        "linkage": 1,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 87,
+      "startPage": 591,
+      "studentId": "st5",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1.5
+    },
+    {
+      "id": "s21",
+      "juz": 30,
+      "date": "2026-12-05",
+      "type": "hifz",
+      "notes": "ممتاز في سورة البروج",
+      "endPage": 590,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 1,
+        "memoryGap": 0,
+        "selfCorrection": 2
+      },
+      "surahNum": 85,
+      "startPage": 590,
+      "studentId": "st5",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    },
+    {
+      "id": "s22",
+      "juz": 30,
+      "date": "2026-11-30",
+      "type": "hifz",
+      "notes": "تقدم جميل في سورة المطففين",
+      "endPage": 589,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 1,
+        "memoryGap": 1,
+        "selfCorrection": 0
+      },
+      "surahNum": 83,
+      "startPage": 588,
+      "studentId": "st5",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1.5
+    },
+    {
+      "id": "s23",
+      "juz": 30,
+      "date": "2026-11-24",
+      "type": "hifz",
+      "notes": "تلاوة متزنة ومخارج واضحة",
+      "endPage": 587,
+      "mistakes": {
+        "linkage": 0,
+        "tajweed": 0,
+        "memoryGap": 0,
+        "selfCorrection": 1
+      },
+      "surahNum": 82,
+      "startPage": 587,
+      "studentId": "st5",
+      "ayahErrors": [],
+      "syncStatus": "synced",
+      "markedAyahs": {},
+      "pagesRecited": 1
+    }
+  ],
   "students": [
     {
       "id": "st1",
+      "email": "",
+      "stage": "secondary_uni",
+      "active": true,
       "nameAr": "عمر خالد العتيبي",
       "nameEn": "Omar Khalid Al-Otaibi",
       "circleId": "c1",
-      "stage": "secondary_uni",
-      "username": "omar",
       "password": "123",
-      "completedJuz": [
-        30,
-        29,
-        28,
-        27,
-        26
-      ],
-      "currentJuz": 25,
-      "currentJuzBasePages": 8,
-      "email": "",
+      "username": "omar",
       "whatsapp": "",
+      "currentJuz": 25,
       "parentEmail": "",
-      "parentWhatsapp": "",
-      "lastRecitationPage": 489,
-      "lastRecitationSurah": 42,
-      "mushafMistakes": {},
-      "active": true,
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": false,
@@ -225,16 +689,43 @@
         "canSendReports": false,
         "canManageArchive": false,
         "canAccessDevTools": false
-      }
+      },
+      "completedJuz": [
+        30,
+        29,
+        28,
+        27,
+        26
+      ],
+      "mushafMistakes": {},
+      "parentWhatsapp": "",
+      "lastRecitationPage": 489,
+      "currentJuzBasePages": 8,
+      "lastRecitationSurah": 42
     },
     {
       "id": "st2",
+      "email": "",
+      "stage": "secondary_uni",
+      "active": true,
       "nameAr": "أحمد الشهري",
       "nameEn": "Ahmad Al-Shehri",
       "circleId": "c2",
-      "stage": "secondary_uni",
-      "username": "maryam",
       "password": "123",
+      "username": "maryam",
+      "whatsapp": "",
+      "currentJuz": 4,
+      "parentEmail": "",
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      },
       "completedJuz": [
         30,
         29,
@@ -243,48 +734,25 @@
         2,
         3
       ],
-      "currentJuz": 4,
-      "currentJuzBasePages": 6,
-      "email": "",
-      "whatsapp": "",
-      "parentEmail": "",
+      "mushafMistakes": {},
       "parentWhatsapp": "",
       "lastRecitationPage": 73,
-      "lastRecitationSurah": 3,
-      "mushafMistakes": {},
-      "active": true,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": false,
-        "canManageExams": false,
-        "canExportImport": false,
-        "canSendReports": false,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
+      "currentJuzBasePages": 6,
+      "lastRecitationSurah": 3
     },
     {
       "id": "st3",
+      "email": "",
+      "stage": "intermediate",
+      "active": true,
       "nameAr": "يوسف عبد الرحمن الحربي",
       "nameEn": "Yusuf Abdulrahman Al-Harbi",
       "circleId": "c1",
-      "stage": "intermediate",
-      "username": "yusuf",
       "password": "123",
-      "completedJuz": [
-        30
-      ],
-      "currentJuz": 29,
-      "currentJuzBasePages": 5,
-      "email": "",
+      "username": "yusuf",
       "whatsapp": "",
+      "currentJuz": 29,
       "parentEmail": "",
-      "parentWhatsapp": "",
-      "lastRecitationPage": 567,
-      "lastRecitationSurah": 69,
-      "mushafMistakes": {},
-      "active": true,
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": false,
@@ -294,62 +762,62 @@
         "canSendReports": false,
         "canManageArchive": false,
         "canAccessDevTools": false
-      }
+      },
+      "completedJuz": [
+        30
+      ],
+      "mushafMistakes": {},
+      "parentWhatsapp": "",
+      "lastRecitationPage": 567,
+      "currentJuzBasePages": 5,
+      "lastRecitationSurah": 69
     },
     {
       "id": "st4",
+      "email": "",
+      "stage": "intermediate",
+      "active": true,
       "nameAr": "محمد القحطاني",
       "nameEn": "Mohammed Al-Qahtani",
       "circleId": "c2",
-      "stage": "intermediate",
-      "username": "sarah",
       "password": "123",
+      "username": "sarah",
+      "whatsapp": "",
+      "currentJuz": 28,
+      "parentEmail": "",
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      },
       "completedJuz": [
         30,
         29
       ],
-      "currentJuz": 28,
-      "currentJuzBasePages": 9,
-      "email": "",
-      "whatsapp": "",
-      "parentEmail": "",
+      "mushafMistakes": {},
       "parentWhatsapp": "",
       "lastRecitationPage": 552,
-      "lastRecitationSurah": 61,
-      "mushafMistakes": {},
-      "active": true,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": false,
-        "canManageExams": false,
-        "canExportImport": false,
-        "canSendReports": false,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
+      "currentJuzBasePages": 9,
+      "lastRecitationSurah": 61
     },
     {
       "id": "st5",
+      "email": "",
+      "stage": "primary",
+      "active": true,
       "nameAr": "عبد الله طارق الغامدي",
       "nameEn": "Abdullah Tariq Al-Ghamdi",
       "circleId": "c1",
-      "stage": "primary",
-      "username": "abdullah_s",
       "password": "123",
-      "completedJuz": [
-        30
-      ],
-      "currentJuz": 30,
-      "currentJuzBasePages": 11,
-      "email": "",
+      "username": "abdullah_s",
       "whatsapp": "",
+      "currentJuz": 30,
       "parentEmail": "",
-      "parentWhatsapp": "",
-      "lastRecitationPage": 592,
-      "lastRecitationSurah": 87,
-      "mushafMistakes": {},
-      "active": true,
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": false,
@@ -359,29 +827,29 @@
         "canSendReports": false,
         "canManageArchive": false,
         "canAccessDevTools": false
-      }
+      },
+      "completedJuz": [
+        30
+      ],
+      "mushafMistakes": {},
+      "parentWhatsapp": "",
+      "lastRecitationPage": 592,
+      "currentJuzBasePages": 11,
+      "lastRecitationSurah": 87
     },
     {
       "id": "st6",
+      "email": "",
+      "stage": "primary",
+      "active": true,
       "nameAr": "بادغيش",
       "nameEn": "badeghesh",
       "circleId": "c3",
-      "stage": "primary",
-      "username": "badeghesh",
       "password": "123",
-      "completedJuz": [
-        30
-      ],
-      "currentJuz": 30,
-      "currentJuzBasePages": 11,
-      "email": "",
+      "username": "badeghesh",
       "whatsapp": "",
+      "currentJuz": 30,
       "parentEmail": "",
-      "parentWhatsapp": "",
-      "lastRecitationPage": 0,
-      "lastRecitationSurah": 0,
-      "mushafMistakes": {},
-      "active": true,
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": false,
@@ -391,28 +859,43 @@
         "canSendReports": false,
         "canManageArchive": false,
         "canAccessDevTools": false
-      }
+      },
+      "completedJuz": [
+        30
+      ],
+      "mushafMistakes": {},
+      "parentWhatsapp": "",
+      "lastRecitationPage": 0,
+      "currentJuzBasePages": 11,
+      "lastRecitationSurah": 0
     },
     {
       "id": "st7",
+      "email": "",
+      "stage": "intermediate",
+      "active": true,
       "nameAr": "عبدالله أحمد",
       "nameEn": "abdullah zahrani",
       "circleId": "c3",
-      "stage": "intermediate",
-      "username": "zzz",
       "password": "123",
+      "username": "zzz",
+      "whatsapp": "",
+      "currentJuz": 29,
+      "parentEmail": "",
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      },
       "completedJuz": [
         29,
         30
       ],
-      "currentJuz": 29,
-      "currentJuzBasePages": 0,
-      "email": "",
-      "whatsapp": "",
-      "parentEmail": "",
-      "parentWhatsapp": "",
-      "lastRecitationPage": 566,
-      "lastRecitationSurah": 68,
       "mushafMistakes": {
         "566": {
           "68:48": {
@@ -435,7 +918,24 @@
           }
         }
       },
+      "parentWhatsapp": "",
+      "lastRecitationPage": 566,
+      "currentJuzBasePages": 0,
+      "lastRecitationSurah": 68
+    },
+    {
+      "id": "st8",
+      "email": "",
+      "stage": "intermediate",
       "active": true,
+      "nameAr": "يوسف قباني",
+      "nameEn": "gabani",
+      "circleId": "c3",
+      "password": "123",
+      "username": "gabani",
+      "whatsapp": "",
+      "currentJuz": 28,
+      "parentEmail": "",
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": false,
@@ -445,857 +945,390 @@
         "canSendReports": false,
         "canManageArchive": false,
         "canAccessDevTools": false
-      }
-    },
-    {
-      "id": "st8",
-      "nameAr": "يوسف قباني",
-      "nameEn": "gabani",
-      "circleId": "c3",
-      "stage": "intermediate",
-      "username": "gabani",
-      "password": "123",
+      },
       "completedJuz": [
         30
       ],
-      "currentJuz": 28,
+      "mushafMistakes": {},
+      "parentWhatsapp": "",
+      "lastRecitationPage": 0,
       "currentJuzBasePages": 11,
+      "lastRecitationSurah": 0
+    },
+    {
+      "id": "st_1797947620233_pq4",
+      "nameAr": "عبدالعزيز محمد",
+      "nameEn": "aziz",
+      "circleId": "c1",
+      "stage": "primary",
+      "username": "aziz",
+      "password": "123",
       "email": "",
       "whatsapp": "",
       "parentEmail": "",
       "parentWhatsapp": "",
+      "completedJuz": [],
+      "currentJuz": 30,
+      "currentJuzBasePages": 0,
       "lastRecitationPage": 0,
       "lastRecitationSurah": 0,
-      "mushafMistakes": {},
+      "mushafMistakes": {}
+    }
+  ],
+  "teachers": [
+    {
+      "id": "t1",
+      "email": "",
+      "level": 3,
       "active": true,
+      "nameAr": "الشيخ عبد الله المنصور",
+      "nameEn": "Sheikh Abdullah Al-Mansour",
+      "password": "123",
+      "username": "abdullah",
+      "whatsapp": "",
+      "specialty": "إجازة برواية حفص",
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": false,
-        "canEditProgress": false,
-        "canManageExams": false,
+        "canEditProgress": true,
+        "canManageExams": true,
         "canExportImport": false,
-        "canSendReports": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
+    },
+    {
+      "id": "t3",
+      "email": "",
+      "level": 3,
+      "active": true,
+      "nameAr": "عرفات عادل",
+      "nameEn": "Arafat adel",
+      "password": "124",
+      "username": "arafat",
+      "whatsapp": "",
+      "specialty": "إجازة في التجويد والقراءات",
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
+    },
+    {
+      "id": "t4",
+      "email": "",
+      "level": 3,
+      "active": true,
+      "nameAr": "محمد الأشقر",
+      "nameEn": "ashqar",
+      "password": "125",
+      "username": "ashqar",
+      "whatsapp": "",
+      "specialty": "إجازة في التجويد والقراءات",
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
+    },
+    {
+      "id": "t5",
+      "email": "",
+      "level": 3,
+      "active": true,
+      "nameAr": "محمد الأشقر2",
+      "nameEn": "t5",
+      "password": "123",
+      "username": "t5",
+      "whatsapp": "",
+      "specialty": "",
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
+    },
+    {
+      "id": "t_auto_1796908645170_2",
+      "email": "",
+      "level": 3,
+      "active": true,
+      "nameAr": "الأستاذة محسن",
+      "nameEn": "الأستاذة محسن",
+      "password": "123",
+      "username": "teacher_6",
+      "whatsapp": "",
+      "specialty": "",
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": true,
+        "canManageExams": true,
+        "canExportImport": false,
+        "canSendReports": true,
         "canManageArchive": false,
         "canAccessDevTools": false
       }
     }
   ],
-  "sessions": [
-    {
-      "id": "sess_1797429442396_95k6",
-      "studentId": "st7",
-      "date": "2026-12-16",
-      "type": "hifz",
-      "surahNum": 68,
-      "startPage": 566,
-      "endPage": 566,
-      "pagesRecited": 2,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 1,
-        "linkage": 0,
-        "tajweed": 0,
-        "selfCorrection": 1
-      },
-      "markedAyahs": {
-        "68:48": "memoryGap",
-        "68:50": "selfCorrection"
-      },
-      "ayahErrors": [
-        {
-          "key": "68:48",
-          "surahNum": 68,
-          "ayahNum": 48,
-          "page": 566,
-          "type": "memoryGap"
-        },
-        {
-          "key": "68:50",
-          "surahNum": 68,
-          "ayahNum": 50,
-          "page": 566,
-          "type": "selfCorrection"
-        }
-      ],
-      "notes": "",
-      "recordedById": "t3",
-      "recordedByName": "عرفات عادل",
-      "isSubstitute": false,
-      "syncStatus": "synced"
-    },
-    {
-      "id": "sess_1796997865867_g4wg",
-      "studentId": "st7",
-      "date": "2026-12-11",
-      "type": "hifz",
-      "surahNum": 67,
-      "startPage": 562,
-      "endPage": 562,
-      "pagesRecited": 1,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 3,
-        "linkage": 4,
-        "tajweed": 0,
-        "selfCorrection": 0
-      },
-      "notes": "",
-      "recordedById": "t3",
-      "recordedByName": "عرفات عادل",
-      "isSubstitute": false,
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "sess_1796910526000_xgqb",
-      "studentId": "st7",
-      "date": "2026-12-10",
-      "type": "hifz",
-      "surahNum": 67,
-      "startPage": 562,
-      "endPage": 562,
-      "pagesRecited": 1,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 0,
-        "selfCorrection": 0
-      },
-      "notes": "",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "sess_1796910513479_isvc",
-      "studentId": "st7",
-      "date": "2026-12-10",
-      "type": "hifz",
-      "surahNum": 67,
-      "startPage": 562,
-      "endPage": 562,
-      "pagesRecited": 1,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 1,
-        "linkage": 1,
-        "tajweed": 1,
-        "selfCorrection": 2
-      },
-      "notes": "",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s1",
-      "studentId": "st1",
-      "date": "2026-12-09",
-      "type": "hifz",
-      "surahNum": 42,
-      "startPage": 488,
-      "endPage": 489,
-      "pagesRecited": 2,
-      "juz": 25,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 1,
-        "selfCorrection": 1
-      },
-      "notes": "إتقان مميز في سورة الشورى مع تلاوة هادئة",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s2",
-      "studentId": "st1",
-      "date": "2026-12-06",
-      "type": "hifz",
-      "surahNum": 42,
-      "startPage": 486,
-      "endPage": 487,
-      "pagesRecited": 2,
-      "juz": 25,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 1,
-        "tajweed": 0,
-        "selfCorrection": 1
-      },
-      "notes": "ربط ممتاز بين الوجهين",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s3",
-      "studentId": "st1",
-      "date": "2026-12-02",
-      "type": "murajaah_near",
-      "surahNum": 46,
-      "startPage": 502,
-      "endPage": 505,
-      "pagesRecited": 4,
-      "juz": 26,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 1,
-        "selfCorrection": 2
-      },
-      "notes": "مراجعة ثابتة لسورة الأحقاف",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s4",
-      "studentId": "st1",
-      "date": "2026-11-29",
-      "type": "hifz",
-      "surahNum": 42,
-      "startPage": 484,
-      "endPage": 485,
-      "pagesRecited": 2,
-      "juz": 25,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 0,
-        "selfCorrection": 1
-      },
-      "notes": "تسميع متقن بلا فتح",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s5",
-      "studentId": "st1",
-      "date": "2026-11-25",
-      "type": "hifz",
-      "surahNum": 42,
-      "startPage": 483,
-      "endPage": 483,
-      "pagesRecited": 1.5,
-      "juz": 25,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 1,
-        "selfCorrection": 0
-      },
-      "notes": "ممتاز",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s6",
-      "studentId": "st1",
-      "date": "2026-11-21",
-      "type": "hifz",
-      "surahNum": 41,
-      "startPage": 482,
-      "endPage": 482,
-      "pagesRecited": 1,
-      "juz": 25,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 1,
-        "tajweed": 0,
-        "selfCorrection": 0
-      },
-      "notes": "ختام سورة فصلت",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s7",
-      "studentId": "st2",
-      "date": "2026-12-09",
-      "type": "hifz",
-      "surahNum": 3,
-      "startPage": 72,
-      "endPage": 73,
-      "pagesRecited": 2,
-      "juz": 4,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 0,
-        "selfCorrection": 1
-      },
-      "notes": "ما شاء الله تلاوة متقنة جداً",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s8",
-      "studentId": "st2",
-      "date": "2026-12-05",
-      "type": "hifz",
-      "surahNum": 3,
-      "startPage": 70,
-      "endPage": 71,
-      "pagesRecited": 2,
-      "juz": 4,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 1,
-        "selfCorrection": 0
-      },
-      "notes": "ضبط رائع لأواخر آل عمران",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s9",
-      "studentId": "st2",
-      "date": "2026-12-01",
-      "type": "hifz",
-      "surahNum": 3,
-      "startPage": 68,
-      "endPage": 69,
-      "pagesRecited": 2,
-      "juz": 4,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 1,
-        "tajweed": 0,
-        "selfCorrection": 1
-      },
-      "notes": "تقدم ثابت ومستمر",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s10",
-      "studentId": "st2",
-      "date": "2026-11-26",
-      "type": "hifz",
-      "surahNum": 3,
-      "startPage": 66,
-      "endPage": 67,
-      "pagesRecited": 2,
-      "juz": 4,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 0,
-        "selfCorrection": 0
-      },
-      "notes": "تسميع مثالي بدون أخطاء",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s11",
-      "studentId": "st2",
-      "date": "2026-11-22",
-      "type": "murajaah_far",
-      "surahNum": 2,
-      "startPage": 30,
-      "endPage": 34,
-      "pagesRecited": 5,
-      "juz": 2,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 1,
-        "tajweed": 1,
-        "selfCorrection": 1
-      },
-      "notes": "مراجعة الجزء الثاني بحضور ذهني عالٍ",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s12",
-      "studentId": "st3",
-      "date": "2026-12-08",
-      "type": "hifz",
-      "surahNum": 69,
-      "startPage": 567,
-      "endPage": 567,
-      "pagesRecited": 1,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 2,
-        "linkage": 1,
-        "tajweed": 2,
-        "selfCorrection": 1
-      },
-      "notes": "يحتاج تكرار ربط الآيات قبل التسميع",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s13",
-      "studentId": "st3",
-      "date": "2026-12-03",
-      "type": "hifz",
-      "surahNum": 69,
-      "startPage": 566,
-      "endPage": 566,
-      "pagesRecited": 1,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 1,
-        "linkage": 2,
-        "tajweed": 1,
-        "selfCorrection": 2
-      },
-      "notes": "تحسن بسيط في النصف الأول من السورة",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s14",
-      "studentId": "st3",
-      "date": "2026-11-27",
-      "type": "murajaah_near",
-      "surahNum": 67,
-      "startPage": 562,
-      "endPage": 563,
-      "pagesRecited": 2,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 2,
-        "linkage": 1,
-        "tajweed": 2,
-        "selfCorrection": 0
-      },
-      "notes": "توصية بمراجعة سورة الملك سماعياً",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s15",
-      "studentId": "st3",
-      "date": "2026-11-21",
-      "type": "hifz",
-      "surahNum": 68,
-      "startPage": 565,
-      "endPage": 565,
-      "pagesRecited": 1,
-      "juz": 29,
-      "mistakes": {
-        "memoryGap": 1,
-        "linkage": 1,
-        "tajweed": 1,
-        "selfCorrection": 1
-      },
-      "notes": "جيد مع الحاجة لمزيد من التكرار",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s16",
-      "studentId": "st4",
-      "date": "2026-12-09",
-      "type": "hifz",
-      "surahNum": 61,
-      "startPage": 552,
-      "endPage": 552,
-      "pagesRecited": 1.5,
-      "juz": 28,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 1,
-        "tajweed": 1,
-        "selfCorrection": 1
-      },
-      "notes": "حفظ جميل لسورة الصف",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s17",
-      "studentId": "st4",
-      "date": "2026-12-04",
-      "type": "hifz",
-      "surahNum": 60,
-      "startPage": 550,
-      "endPage": 551,
-      "pagesRecited": 1.5,
-      "juz": 28,
-      "mistakes": {
-        "memoryGap": 1,
-        "linkage": 0,
-        "tajweed": 1,
-        "selfCorrection": 1
-      },
-      "notes": "انتباه بسيط للمدود المنفصلة",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s18",
-      "studentId": "st4",
-      "date": "2026-11-28",
-      "type": "hifz",
-      "surahNum": 60,
-      "startPage": 549,
-      "endPage": 549,
-      "pagesRecited": 1,
-      "juz": 28,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 2,
-        "selfCorrection": 0
-      },
-      "notes": "ضبط ممتاز للمعاني",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s19",
-      "studentId": "st4",
-      "date": "2026-11-23",
-      "type": "murajaah_near",
-      "surahNum": 58,
-      "startPage": 542,
-      "endPage": 544,
-      "pagesRecited": 3,
-      "juz": 28,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 1,
-        "tajweed": 1,
-        "selfCorrection": 2
-      },
-      "notes": "مراجعة موفقة لسورة المجادلة",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s20",
-      "studentId": "st5",
-      "date": "2026-12-09",
-      "type": "hifz",
-      "surahNum": 87,
-      "startPage": 591,
-      "endPage": 592,
-      "pagesRecited": 1.5,
-      "juz": 30,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 1,
-        "tajweed": 1,
-        "selfCorrection": 1
-      },
-      "notes": "حماس رائع في حفظ سورة الأعلى والغاشية",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s21",
-      "studentId": "st5",
-      "date": "2026-12-05",
-      "type": "hifz",
-      "surahNum": 85,
-      "startPage": 590,
-      "endPage": 590,
-      "pagesRecited": 1,
-      "juz": 30,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 1,
-        "selfCorrection": 2
-      },
-      "notes": "ممتاز في سورة البروج",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s22",
-      "studentId": "st5",
-      "date": "2026-11-30",
-      "type": "hifz",
-      "surahNum": 83,
-      "startPage": 588,
-      "endPage": 589,
-      "pagesRecited": 1.5,
-      "juz": 30,
-      "mistakes": {
-        "memoryGap": 1,
-        "linkage": 0,
-        "tajweed": 1,
-        "selfCorrection": 0
-      },
-      "notes": "تقدم جميل في سورة المطففين",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    },
-    {
-      "id": "s23",
-      "studentId": "st5",
-      "date": "2026-11-24",
-      "type": "hifz",
-      "surahNum": 82,
-      "startPage": 587,
-      "endPage": 587,
-      "pagesRecited": 1,
-      "juz": 30,
-      "mistakes": {
-        "memoryGap": 0,
-        "linkage": 0,
-        "tajweed": 0,
-        "selfCorrection": 1
-      },
-      "notes": "تلاوة متزنة ومخارج واضحة",
-      "syncStatus": "synced",
-      "markedAyahs": {},
-      "ayahErrors": []
-    }
-  ],
+  "syncQueue": [],
+  "updatedAt": "2026-12-22T13:53:40.233Z",
   "attendance": [
     {
       "id": "att_st1_1",
-      "studentId": "st1",
       "date": "2026-12-09",
       "status": "present",
+      "studentId": "st1",
       "syncStatus": "synced"
     },
     {
       "id": "att_st1_4",
-      "studentId": "st1",
       "date": "2026-12-06",
       "status": "present",
+      "studentId": "st1",
       "syncStatus": "synced"
     },
     {
       "id": "att_st1_7",
-      "studentId": "st1",
       "date": "2026-12-03",
       "status": "present",
+      "studentId": "st1",
       "syncStatus": "synced"
     },
     {
       "id": "att_st1_10",
-      "studentId": "st1",
       "date": "2026-11-30",
       "status": "present",
+      "studentId": "st1",
       "syncStatus": "synced"
     },
     {
       "id": "att_st1_14",
-      "studentId": "st1",
       "date": "2026-11-26",
       "status": "present",
+      "studentId": "st1",
       "syncStatus": "synced"
     },
     {
       "id": "att_st1_17",
-      "studentId": "st1",
       "date": "2026-11-23",
       "status": "present",
+      "studentId": "st1",
       "syncStatus": "synced"
     },
     {
       "id": "att_st2_1",
-      "studentId": "st2",
       "date": "2026-12-09",
       "status": "present",
+      "studentId": "st2",
       "syncStatus": "synced"
     },
     {
       "id": "att_st2_4",
-      "studentId": "st2",
       "date": "2026-12-06",
       "status": "present",
+      "studentId": "st2",
       "syncStatus": "synced"
     },
     {
       "id": "att_st2_7",
-      "studentId": "st2",
       "date": "2026-12-03",
       "status": "present",
+      "studentId": "st2",
       "syncStatus": "synced"
     },
     {
       "id": "att_st2_10",
-      "studentId": "st2",
       "date": "2026-11-30",
       "status": "present",
+      "studentId": "st2",
       "syncStatus": "synced"
     },
     {
       "id": "att_st2_14",
-      "studentId": "st2",
       "date": "2026-11-26",
       "status": "late",
+      "studentId": "st2",
       "syncStatus": "synced"
     },
     {
       "id": "att_st2_17",
-      "studentId": "st2",
       "date": "2026-11-23",
       "status": "present",
+      "studentId": "st2",
       "syncStatus": "synced"
     },
     {
       "id": "att_st3_1",
-      "studentId": "st3",
       "date": "2026-12-09",
       "status": "present",
+      "studentId": "st3",
       "syncStatus": "synced"
     },
     {
       "id": "att_st3_4",
-      "studentId": "st3",
       "date": "2026-12-06",
       "status": "absent",
+      "studentId": "st3",
       "syncStatus": "synced"
     },
     {
       "id": "att_st3_7",
-      "studentId": "st3",
       "date": "2026-12-03",
       "status": "late",
+      "studentId": "st3",
       "syncStatus": "synced"
     },
     {
       "id": "att_st3_10",
-      "studentId": "st3",
       "date": "2026-11-30",
       "status": "absent",
+      "studentId": "st3",
       "syncStatus": "synced"
     },
     {
       "id": "att_st3_14",
-      "studentId": "st3",
       "date": "2026-11-26",
       "status": "present",
+      "studentId": "st3",
       "syncStatus": "synced"
     },
     {
       "id": "att_st3_17",
-      "studentId": "st3",
       "date": "2026-11-23",
       "status": "excused",
+      "studentId": "st3",
       "syncStatus": "synced"
     },
     {
       "id": "att_st4_1",
-      "studentId": "st4",
       "date": "2026-12-09",
       "status": "present",
+      "studentId": "st4",
       "syncStatus": "synced"
     },
     {
       "id": "att_st4_4",
-      "studentId": "st4",
       "date": "2026-12-06",
       "status": "present",
+      "studentId": "st4",
       "syncStatus": "synced"
     },
     {
       "id": "att_st4_7",
-      "studentId": "st4",
       "date": "2026-12-03",
       "status": "late",
+      "studentId": "st4",
       "syncStatus": "synced"
     },
     {
       "id": "att_st4_10",
-      "studentId": "st4",
       "date": "2026-11-30",
       "status": "present",
+      "studentId": "st4",
       "syncStatus": "synced"
     },
     {
       "id": "att_st4_14",
-      "studentId": "st4",
       "date": "2026-11-26",
       "status": "present",
+      "studentId": "st4",
       "syncStatus": "synced"
     },
     {
       "id": "att_st4_17",
-      "studentId": "st4",
       "date": "2026-11-23",
       "status": "present",
+      "studentId": "st4",
       "syncStatus": "synced"
     },
     {
       "id": "att_st5_1",
-      "studentId": "st5",
       "date": "2026-12-09",
       "status": "present",
+      "studentId": "st5",
       "syncStatus": "synced"
     },
     {
       "id": "att_st5_4",
-      "studentId": "st5",
       "date": "2026-12-06",
       "status": "present",
+      "studentId": "st5",
       "syncStatus": "synced"
     },
     {
       "id": "att_st5_7",
-      "studentId": "st5",
       "date": "2026-12-03",
       "status": "present",
+      "studentId": "st5",
       "syncStatus": "synced"
     },
     {
       "id": "att_st5_10",
-      "studentId": "st5",
       "date": "2026-11-30",
       "status": "present",
+      "studentId": "st5",
       "syncStatus": "synced"
     },
     {
       "id": "att_st5_14",
-      "studentId": "st5",
       "date": "2026-11-26",
       "status": "present",
+      "studentId": "st5",
       "syncStatus": "synced"
     },
     {
       "id": "att_st5_17",
-      "studentId": "st5",
       "date": "2026-11-23",
       "status": "late",
+      "studentId": "st5",
       "syncStatus": "synced"
     }
   ],
-  "archivedStudents": [],
-  "syncQueue": [],
-  "lastSyncedAt": "2026-12-10T13:17:13.480Z",
+  "backupLogs": [
+    {
+      "id": "bak_1797530319504_ef8",
+      "date": "2026-12-17",
+      "method": "mailto",
+      "sentAt": "2026-12-17T17:58:39.504Z",
+      "status": "sent",
+      "details": "8 st · 27 sess",
+      "recipientEmail": "ah.ab2002@gmail.com"
+    }
+  ],
+  "isDemoSeed": false,
+  "reportLogs": [],
+  "supervisor": {
+    "id": "sup_1",
+    "role": "supervisor",
+    "nameAr": "علي علي",
+    "nameEn": "Ali Ali",
+    "password": "777",
+    "username": "ali ali"
+  },
   "supervisors": [
     {
       "id": "sup_ahmad999",
       "role": "supervisor",
+      "email": "ahmad999@itqan.org",
       "level": 0,
-      "isSuperior": true,
-      "username": "ahmad999",
-      "password": "999",
+      "active": true,
       "nameAr": "أحمد 999 (المشرف الأعلى / المطور)",
       "nameEn": "Ahmad999 (Superior Admin / Developer)",
       "regions": [
@@ -1305,9 +1338,10 @@
         "east",
         "center"
       ],
-      "email": "ahmad999@itqan.org",
+      "password": "999",
+      "username": "ahmad999",
       "whatsapp": "+966500000999",
-      "active": true,
+      "isSuperior": true,
       "permissions": {
         "canManageUsers": true,
         "canManageCircles": true,
@@ -1322,9 +1356,9 @@
     {
       "id": "sup_954",
       "role": "supervisor",
+      "email": "ali954@itqan.org",
       "level": 2,
-      "username": "Ali954",
-      "password": "777",
+      "active": true,
       "nameAr": "علي 954 (مشرف عام)",
       "nameEn": "Ali954 (Top Supervisor)",
       "regions": [
@@ -1332,10 +1366,10 @@
         "west",
         "south"
       ],
-      "email": "ali954@itqan.org",
+      "password": "777",
+      "username": "Ali954",
       "whatsapp": "+966500000954",
       "isSuperior": false,
-      "active": true,
       "permissions": {
         "canManageUsers": false,
         "canManageCircles": true,
@@ -1350,9 +1384,9 @@
     {
       "id": "sup_522",
       "role": "supervisor",
+      "email": "ali522@itqan.org",
       "level": 1,
-      "username": "Ali522",
-      "password": "777",
+      "active": true,
       "nameAr": "علي 522 (مشرف عام)",
       "nameEn": "Ali522 (Top Supervisor)",
       "regions": [
@@ -1362,10 +1396,10 @@
         "east",
         "center"
       ],
-      "email": "ali522@itqan.org",
+      "password": "777",
+      "username": "Ali522",
       "whatsapp": "+966500000522",
       "isSuperior": false,
-      "active": true,
       "permissions": {
         "canManageUsers": true,
         "canManageCircles": true,
@@ -1380,9 +1414,9 @@
     {
       "id": "sup_999",
       "role": "supervisor",
+      "email": "ali999@itqan.org",
       "level": 1,
-      "username": "Ali999",
-      "password": "777",
+      "active": true,
       "nameAr": "علي 999 (مشرف عام)",
       "nameEn": "Ali999 (Top Supervisor)",
       "regions": [
@@ -1392,10 +1426,10 @@
         "east",
         "center"
       ],
-      "email": "ali999@itqan.org",
+      "password": "777",
+      "username": "Ali999",
       "whatsapp": "+966500000999",
       "isSuperior": false,
-      "active": true,
       "permissions": {
         "canManageUsers": true,
         "canManageCircles": true,
@@ -1408,9 +1442,7 @@
       }
     }
   ],
-  "exams": [],
-  "requests": [],
-  "reportLogs": [],
+  "lastSyncedAt": "2026-12-10T13:17:13.480Z",
   "backupSettings": {
     "autoEodEnabled": true,
     "eodTime": "21:00",
@@ -1425,20 +1457,6 @@
     "lastBackupStatus": "sent",
     "lastGithubCommitAt": "2026-12-17T17:58:39.504Z"
   },
-  "backupLogs": [
-    {
-      "id": "bak_1797530319504_ef8",
-      "date": "2026-12-17",
-      "sentAt": "2026-12-17T17:58:39.504Z",
-      "method": "mailto",
-      "recipientEmail": "ah.ab2002@gmail.com",
-      "status": "sent",
-      "details": "8 st · 27 sess"
-    }
-  ],
-  "updatedAt": "2026-12-22T13:51:05.396Z",
-  "revision": 11,
-  "isDemoSeed": false,
   "userCategories": {
     "superior": {
       "id": "superior",
@@ -1481,5 +1499,6 @@
       "bgColor": "#ccfbf1"
     }
   },
-  "exportedAt": "2026-12-22T13:51:07.585Z"
+  "archivedStudents": [],
+  "exportedAt": "2026-12-22T13:53:41.935Z"
 }
