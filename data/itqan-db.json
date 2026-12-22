@@ -72,7 +72,7 @@
   ],
   "version": 6,
   "requests": [],
-  "revision": 12,
+  "revision": 13,
   "sessions": [
     {
       "id": "sess_1797429442396_95k6",
@@ -972,6 +972,36 @@
       "currentJuzBasePages": 0,
       "lastRecitationPage": 0,
       "lastRecitationSurah": 0,
+      "mushafMistakes": {},
+      "active": true,
+      "permissions": {
+        "canManageUsers": false,
+        "canManageCircles": false,
+        "canEditProgress": false,
+        "canManageExams": false,
+        "canExportImport": false,
+        "canSendReports": false,
+        "canManageArchive": false,
+        "canAccessDevTools": false
+      }
+    },
+    {
+      "id": "st_1797948162782_img",
+      "nameAr": "عمر القريشي",
+      "nameEn": "Omar",
+      "circleId": "c_1796908704014_980",
+      "stage": "secondary_uni",
+      "username": "Omar",
+      "password": "123",
+      "email": "c.ahmad2030@gmail.com",
+      "whatsapp": "",
+      "parentEmail": "",
+      "parentWhatsapp": "",
+      "completedJuz": [],
+      "currentJuz": 2,
+      "currentJuzBasePages": 0,
+      "lastRecitationPage": 0,
+      "lastRecitationSurah": 0,
       "mushafMistakes": {}
     }
   ],
@@ -1088,7 +1118,7 @@
     }
   ],
   "syncQueue": [],
-  "updatedAt": "2026-12-22T13:53:40.233Z",
+  "updatedAt": "2026-12-22T14:02:42.783Z",
   "attendance": [
     {
       "id": "att_st1_1",
@@ -1455,7 +1485,7 @@
     "lastBackupDate": "2026-12-17",
     "lastBackupSentAt": "2026-12-17T17:58:39.504Z",
     "lastBackupStatus": "sent",
-    "lastGithubCommitAt": "2026-12-17T17:58:39.504Z"
+    "lastGithubCommitAt": "2026-12-22T13:53:40.233Z"
   },
   "userCategories": {
     "superior": {
@@ -1500,5 +1530,5 @@
     }
   },
   "archivedStudents": [],
-  "exportedAt": "2026-12-22T13:53:41.935Z"
+  "exportedAt": "2026-12-22T14:02:44.404Z"
 }
