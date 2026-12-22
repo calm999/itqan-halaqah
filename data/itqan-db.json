@@ -32,28 +32,6 @@
       }
     },
     {
-      "id": "t2",
-      "nameAr": "الأستاذة فاطمة الزهراني",
-      "nameEn": "Ustadha Fatimah Al-Zahrani",
-      "specialty": "إجازة في التجويد والقراءات",
-      "username": "fatimah",
-      "password": "123",
-      "level": 3,
-      "email": "",
-      "whatsapp": "",
-      "active": false,
-      "permissions": {
-        "canManageUsers": false,
-        "canManageCircles": false,
-        "canEditProgress": true,
-        "canManageExams": true,
-        "canExportImport": false,
-        "canSendReports": true,
-        "canManageArchive": false,
-        "canAccessDevTools": false
-      }
-    },
-    {
       "id": "t3",
       "nameAr": "عرفات عادل",
       "nameEn": "Arafat adel",
@@ -1445,7 +1423,7 @@
     "lastBackupDate": "2026-12-17",
     "lastBackupSentAt": "2026-12-17T17:58:39.504Z",
     "lastBackupStatus": "sent",
-    "lastGithubCommitAt": "2026-12-17T14:37:45.183Z"
+    "lastGithubCommitAt": "2026-12-17T17:58:39.504Z"
   },
   "backupLogs": [
     {
@@ -1458,8 +1436,8 @@
       "details": "8 st · 27 sess"
     }
   ],
-  "updatedAt": "2026-12-17T17:58:39.504Z",
-  "revision": 10,
+  "updatedAt": "2026-12-22T13:51:05.396Z",
+  "revision": 11,
   "isDemoSeed": false,
   "userCategories": {
     "superior": {
@@ -1503,5 +1481,5 @@
       "bgColor": "#ccfbf1"
     }
   },
-  "exportedAt": "2026-12-17T17:58:41.152Z"
+  "exportedAt": "2026-12-22T13:51:07.585Z"
 }
