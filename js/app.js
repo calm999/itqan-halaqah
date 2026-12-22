@@ -131,8 +131,15 @@ import {
   sendBackupViaWebhookOrEmailJS,
   recordBackupLog,
 } from './backup.js';
+import {
+  normalizeQuranWord,
+  buildPageWordStream,
+  alignRecitationToPage,
+  isSpeechRecognitionSupported,
+  createSpeechListener,
+} from './recitation-listener.js';
 
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v18';
 const AUTH_KEY = 'itqan_auth_session_v1';
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [
@@ -203,6 +210,20 @@ const ui = {
   _preloadAudio: null,
   pendingAyahAudioPlay: null, // { surahNum, ayahNum, page, key, url, label, autoplay }
   autoPageTurn: true,
+  voiceCoach: {
+    isListening: false,
+    page: 0,
+    surface: 'mushaf',
+    transcript: '',
+    interim: '',
+    manualInput: '',
+    hideText: false,
+    autoCorrectAudio: false,
+    alignment: null,
+    revealedUpTo: 0,
+    lastAutoCorrectedErrId: '',
+    errorMsg: '',
+  },
   // Permanent DB & Daily Email Backup state
   storageStatus: { supported: false, persisted: false, usage: 0, quota: 0 },
   linkedFileHandle: null,
@@ -851,7 +872,6 @@ function renderUserCategoryBadge(userOrCatId, extraStyle = '') {
 // ---------------- LOGIN VIEW ----------------
 
 function renderLoginScreen() {
-  const supList = state.supervisors || [];
   return `
     <div class="login-wrap">
       <div class="row-wrap" style="justify-content: space-between; margin-bottom: 12px;">
@@ -871,14 +891,14 @@ function renderLoginScreen() {
           <p style="margin:6px 0 0; font-size:13px; opacity:0.92;">${escapeHtml(t(ui.lang, 'loginSubtitle'))}</p>
         </div>
 
-        <form id="login-form" style="padding: 20px 22px;" class="stack-sm">
+        <form id="login-form" style="padding: 22px 24px;" class="stack-sm">
           <div class="form-field">
             <label for="login-username">${escapeHtml(t(ui.lang, 'usernameLabel'))}</label>
-            <input id="login-username" class="input" required autocomplete="username" placeholder="ahmad999 / Ali954" />
+            <input id="login-username" class="input" required autocomplete="username" placeholder="${escapeHtml(t(ui.lang, 'usernameLabel'))}" />
           </div>
           <div class="form-field">
             <label for="login-password">${escapeHtml(t(ui.lang, 'passwordLabel'))}</label>
-            <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="•••" />
+            <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="••••••" />
           </div>
           ${
             ui.loginError
@@ -889,44 +909,6 @@ function renderLoginScreen() {
             ${escapeHtml(t(ui.lang, 'loginBtn'))}
           </button>
         </form>
-
-        <div style="border-top: 1px solid var(--border); padding: 14px 22px 18px; background: var(--surface-subtle);">
-          <strong style="font-size: 12.5px; display: block; margin-bottom: 4px;">${escapeHtml(t(ui.lang, 'demoAccountsTitle'))}</strong>
-          <div class="muted" style="margin-bottom: 10px; font-size: 12px;">${escapeHtml(t(ui.lang, 'demoFillHint'))}</div>
-          <div class="stack-sm" style="gap: 6px;">
-            ${supList
-              .slice(0, 6)
-              .map(
-                (sp) => `
-                  <button type="button" class="btn btn-sm" style="justify-content: space-between; gap:8px; flex-wrap:wrap;" data-quick-login="${escapeHtml(sp.username)}" data-quick-pass="${escapeHtml(sp.password)}">
-                    <span class="row-wrap" style="gap:6px;">${renderUserCategoryBadge({ ...sp, role: 'supervisor' }, 'font-size:11px; padding:1px 7px;')} <span>${escapeHtml(ui.lang === 'ar' ? sp.nameAr : sp.nameEn)}</span></span>
-                    <span class="muted" dir="ltr">${escapeHtml(sp.username)} · ${escapeHtml(sp.password)}</span>
-                  </button>
-                `
-              )
-              .join('')}
-            ${state.teachers
-              .slice(0, 3)
-              .map((tr) => {
-                const cir = state.circles.find((c) => isTeacherInCircle(c, tr.id));
-                return `
-                  <button type="button" class="btn btn-sm" style="justify-content: space-between; gap:8px; flex-wrap:wrap;" data-quick-login="${escapeHtml(tr.username)}" data-quick-pass="${escapeHtml(tr.password)}">
-                    <span class="row-wrap" style="gap:6px;">${renderUserCategoryBadge('teacher', 'font-size:11px; padding:1px 7px;')} <span>${escapeHtml(ui.lang === 'ar' ? tr.nameAr : tr.nameEn)}${cir ? ` (${escapeHtml(getCircleName(cir))})` : ''}</span></span>
-                    <span class="muted" dir="ltr">${escapeHtml(tr.username)} · ${escapeHtml(tr.password)}</span>
-                  </button>
-                `;
-              })
-              .join('')}
-            ${
-              state.students[0]
-                ? `<button type="button" class="btn btn-sm" style="justify-content: space-between; gap:8px; flex-wrap:wrap;" data-quick-login="${escapeHtml(state.students[0].username)}" data-quick-pass="${escapeHtml(state.students[0].password)}">
-                     <span class="row-wrap" style="gap:6px;">${renderUserCategoryBadge('student', 'font-size:11px; padding:1px 7px;')} <span>${escapeHtml(getStudentName(state.students[0]))}</span></span>
-                     <span class="muted" dir="ltr">${escapeHtml(state.students[0].username)} · ${escapeHtml(state.students[0].password)}</span>
-                   </button>`
-                : ''
-            }
-          </div>
-        </div>
       </div>
     </div>
   `;
@@ -1392,6 +1374,210 @@ async function performDailyBackupSend(stateObj, { silent = false } = {}) {
   }
 }
 
+// ---------------- LIVE VOICE RECITATION LISTENER & MISTAKE CORRECTION COACH ----------------
+
+function resetVoiceCoachForPage(pageNum, surface = 'mushaf') {
+  ui.voiceCoach.page = Math.max(1, Math.min(604, Number(pageNum) || 1));
+  ui.voiceCoach.surface = surface;
+  ui.voiceCoach.isListening = false;
+  ui.voiceCoach.transcript = '';
+  ui.voiceCoach.interim = '';
+  ui.voiceCoach.manualInput = '';
+  ui.voiceCoach.alignment = null;
+  ui.voiceCoach.revealedUpTo = 0;
+  ui.voiceCoach.lastAutoCorrectedErrId = '';
+  ui.voiceCoach.errorMsg = '';
+}
+
+function analyzeVoiceRecitation(pageNum, surface, transcriptText, interimText = '') {
+  const p = Math.max(1, Math.min(604, Number(pageNum) || 1));
+  ui.voiceCoach.page = p;
+  ui.voiceCoach.surface = surface || ui.voiceCoach.surface || 'mushaf';
+  ui.voiceCoach.transcript = String(transcriptText || '').trim();
+  ui.voiceCoach.interim = String(interimText || '').trim();
+  if (!ui.mushaf) return null;
+
+  const pageAyahs = getPageAyahs(ui.mushaf, p);
+  const pageWords = buildPageWordStream(pageAyahs);
+  const alignment = alignRecitationToPage(pageWords, ui.voiceCoach.transcript);
+  ui.voiceCoach.alignment = alignment;
+  ui.voiceCoach.revealedUpTo = Math.max(ui.voiceCoach.revealedUpTo || 0, alignment.cursorIndex || 0);
+
+  // If auto-correct audio is enabled and a new mistake was detected, play Sheikh Al-Hudhaifi's exact Ayah
+  if (ui.voiceCoach.autoCorrectAudio && alignment.mistakes.length > 0) {
+    const newest = alignment.mistakes[alignment.mistakes.length - 1];
+    if (newest && newest.id !== ui.voiceCoach.lastAutoCorrectedErrId) {
+      ui.voiceCoach.lastAutoCorrectedErrId = newest.id;
+      if (ui.voiceCoach.isListening) {
+        speechListener.stop();
+        ui.voiceCoach.isListening = false;
+      }
+      playSyncedAyah({ surahNum: newest.surahNum, ayahNum: newest.ayahNum, page: p, key: newest.key }, { autoplay: true });
+    }
+  }
+  return alignment;
+}
+
+const speechListener = createSpeechListener({
+  lang: 'ar-SA',
+  onStateChange: (st) => {
+    ui.voiceCoach.isListening = st === 'listening';
+    if (st === 'stopped' && ui.authUser) {
+      const btn = document.getElementById('toggle-voice-listen-btn');
+      if (btn) render();
+    }
+  },
+  onTranscript: ({ combined, interim }) => {
+    const p = ui.voiceCoach.page || getActiveListeningPage(1);
+    analyzeVoiceRecitation(p, ui.voiceCoach.surface, combined, interim);
+    render();
+  },
+  onError: (err) => {
+    ui.voiceCoach.isListening = false;
+    if (err === 'not-allowed' || err === 'service-not-allowed') {
+      ui.voiceCoach.errorMsg = t(ui.lang, 'reciteMicPermissionDenied');
+    } else if (err === 'not_supported') {
+      ui.voiceCoach.errorMsg = t(ui.lang, 'reciteMicUnsupportedMsg');
+    } else {
+      ui.voiceCoach.errorMsg = String(err);
+    }
+    showToast(ui.voiceCoach.errorMsg);
+    render();
+  },
+});
+
+function renderVoiceRecitationCoach(pageNum, surface = 'mushaf') {
+  const p = Math.max(1, Math.min(604, Number(pageNum) || 1));
+  const isSamePage = ui.voiceCoach.page === p;
+  const listening = isSamePage && ui.voiceCoach.isListening;
+  const al = isSamePage ? ui.voiceCoach.alignment : null;
+  const mistakes = al?.mistakes || [];
+  const transcript = isSamePage ? ui.voiceCoach.transcript : '';
+  const pct = al && al.totalWords > 0 ? Math.min(100, Math.round((al.cursorIndex / al.totalWords) * 100)) : 0;
+  const canApplyToLogger = surface === 'logger' && Boolean(al && al.processedCount > 0);
+  const micSupported = isSpeechRecognitionSupported();
+
+  return `
+    <div class="recite-coach-card ${listening ? 'is-listening' : ''}" id="voice-recite-coach" data-voice-page="${p}" data-voice-surface="${surface}">
+      <div class="row-between" style="flex-wrap:wrap; gap:8px;">
+        <div>
+          <strong style="font-size: 14px; color: var(--primary); display:flex; align-items:center; gap:6px;">
+            ${listening ? '<span class="mic-live-dot"></span>' : ''}
+            <span>${escapeHtml(t(ui.lang, 'reciteCoachTitle'))}</span>
+          </strong>
+          <div class="muted" style="font-size: 12px; margin-top: 2px;">${escapeHtml(t(ui.lang, 'reciteCoachSubtitle'))}</div>
+        </div>
+        <div class="row-wrap" style="gap: 6px;">
+          <button type="button" class="btn btn-sm ${listening ? 'btn-gold' : 'btn-primary'}" id="toggle-voice-listen-btn" data-voice-page="${p}" data-voice-surface="${surface}">
+            ${escapeHtml(listening ? t(ui.lang, 'reciteStopMicBtn') : t(ui.lang, 'reciteStartMicBtn'))}
+          </button>
+          <button type="button" class="btn btn-sm" id="voice-hint-btn" data-voice-page="${p}" data-voice-surface="${surface}" ${!ui.mushaf ? 'disabled' : ''}>
+            ${escapeHtml(t(ui.lang, 'reciteHintBtn'))}
+          </button>
+          <button type="button" class="btn btn-sm" id="voice-reset-btn" data-voice-page="${p}" data-voice-surface="${surface}">
+            ${escapeHtml(t(ui.lang, 'reciteResetBtn'))}
+          </button>
+        </div>
+      </div>
+
+      <div class="row-wrap" style="gap: 12px; align-items: center; font-size: 12.5px;">
+        <label style="display:inline-flex; align-items:center; gap:6px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="voice-hide-text-chk" data-voice-page="${p}" data-voice-surface="${surface}" ${isSamePage && ui.voiceCoach.hideText ? 'checked' : ''} />
+          <span>${escapeHtml(t(ui.lang, 'reciteHideTextToggle'))}</span>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="voice-autocorrect-audio-chk" ${ui.voiceCoach.autoCorrectAudio ? 'checked' : ''} />
+          <span>${escapeHtml(t(ui.lang, 'reciteAutoCorrectAudioToggle'))}</span>
+        </label>
+      </div>
+
+      ${
+        ui.voiceCoach.errorMsg
+          ? `<div class="badge badge-atRisk" style="white-space:normal; line-height:1.45;">⚠ ${escapeHtml(ui.voiceCoach.errorMsg)}</div>`
+          : !micSupported
+            ? `<div class="muted" style="font-size: 12px;">ℹ️ ${escapeHtml(t(ui.lang, 'reciteMicUnsupportedMsg'))}</div>`
+            : ''
+      }
+
+      ${
+        al
+          ? `<div class="recite-stats-bar">
+               <span class="badge ${al.accuracy >= 90 ? 'badge-excellent' : al.accuracy >= 75 ? 'badge-good' : 'badge-atRisk'}">
+                 ${escapeHtml(t(ui.lang, 'reciteAccuracyLabel'))}: ${al.accuracy}%
+               </span>
+               <span class="badge badge-good">
+                 ${escapeHtml(t(ui.lang, 'reciteProgressLabel'))}: ${al.cursorIndex}/${al.totalWords} (${pct}%)
+               </span>
+               <span class="badge ${mistakes.length === 0 ? 'badge-excellent' : 'badge-needsReview'}">
+                 ${escapeHtml(t(ui.lang, 'reciteMistakesFoundLabel'))}: ${mistakes.length}
+               </span>
+               ${
+                 al.completedPage
+                   ? `<span class="badge badge-excellent">${escapeHtml(t(ui.lang, 'recitePageCompletedMsg', { accuracy: al.accuracy }))}</span>`
+                   : ''
+               }
+               ${
+                 canApplyToLogger
+                   ? `<button type="button" class="btn btn-primary btn-sm" id="voice-apply-to-logger-btn">${escapeHtml(t(ui.lang, 'reciteApplyToLoggerBtn'))}</button>`
+                   : ''
+               }
+             </div>`
+          : ''
+      }
+
+      ${
+        listening || transcript
+          ? `<div class="recite-transcript-box" dir="rtl">
+               <span class="muted" style="font-size: 11.5px; font-weight: 700;">${escapeHtml(t(ui.lang, 'reciteLiveTranscriptLabel'))}</span>
+               <span>${escapeHtml(transcript || t(ui.lang, 'reciteListeningNow'))}</span>
+             </div>`
+          : ''
+      }
+
+      ${
+        al
+          ? mistakes.length === 0
+            ? `<div class="muted" style="font-size: 12.5px; color: var(--success); font-weight: 600;">✓ ${escapeHtml(t(ui.lang, 'reciteNoMistakesYet'))}</div>`
+            : `<div class="recite-mistakes-list">
+                 ${mistakes
+                   .map(
+                     (err) => `
+                   <div class="recite-mistake-item type-${escapeHtml(err.type)}">
+                     <div class="row-between" style="gap: 6px; flex-wrap: wrap;">
+                       <strong>${escapeHtml(getSurahName(err.surahNum))} : ${err.ayahNum}</strong>
+                       <span class="badge badge-needsReview" style="font-size: 10.5px;">${escapeHtml(t(ui.lang, `mistakes.${err.type}`))}</span>
+                     </div>
+                     <div>
+                       <span class="muted">${escapeHtml(t(ui.lang, 'reciteExpectedWordLabel'))}:</span>
+                       <strong style="color: var(--primary); font-family: 'Amiri Quran', serif; font-size: 16px;">${escapeHtml(err.expectedWord)}</strong>
+                       ·
+                       <span class="muted">${escapeHtml(t(ui.lang, 'reciteSpokenWordLabel'))}:</span>
+                       <span style="color: var(--danger);">${escapeHtml(err.spokenWord || t(ui.lang, 'reciteSkippedWordLabel'))}</span>
+                     </div>
+                     <div class="row-wrap" style="gap: 6px; margin-top: 2px;">
+                       <button type="button" class="btn btn-gold btn-sm" data-voice-hear-ayah="${escapeHtml(err.key)}" data-voice-page="${p}">
+                         ${escapeHtml(t(ui.lang, 'reciteHearCorrectionBtn'))}
+                       </button>
+                     </div>
+                   </div>
+                 `
+                   )
+                   .join('')}
+               </div>`
+          : ''
+      }
+
+      <details ${!micSupported ? 'open' : ''}>
+        <summary style="cursor:pointer; font-size: 12px; font-weight: 700; color: var(--primary);">${escapeHtml(t(ui.lang, 'reciteManualTestToggle'))}</summary>
+        <form id="voice-manual-form" data-voice-page="${p}" data-voice-surface="${surface}" class="row-wrap" style="margin-top: 8px; gap: 6px;">
+          <input id="voice-manual-input" class="input" dir="rtl" style="flex:1; min-width: 200px;" placeholder="${escapeHtml(t(ui.lang, 'reciteManualTestPlaceholder'))}" value="${escapeHtml(isSamePage ? ui.voiceCoach.manualInput : '')}" />
+          <button type="submit" class="btn btn-primary btn-sm" id="voice-manual-submit-btn">${escapeHtml(t(ui.lang, 'reciteManualAnalyzeBtn'))}</button>
+        </form>
+      </details>
+    </div>
+  `;
+}
+
 // ---------------- FULL MUSHAF RENDERER ----------------
 
 function renderMushafPageBlock(pageNum, optionsOrInteractive = false) {
@@ -1429,6 +1615,7 @@ function renderMushafPageBlock(pageNum, optionsOrInteractive = false) {
 
   let html = '';
   let lastSurah = null;
+  let voiceWordCounter = 0;
   for (const group of surahGroups) {
     const sInfo = getSurah(group.surahNum);
     const isSurahPlaying = activeSurah === group.surahNum;
@@ -1469,17 +1656,43 @@ function renderMushafPageBlock(pageNum, optionsOrInteractive = false) {
       const markedType = sessionMarksMap?.[key];
       const savedErr = savedMistakesPageMap?.[key];
       const isPlaying = ui.activePlayingAyah?.key === key && (!opts.disablePlayHighlight);
+      const isVoiceActiveOnPage =
+        surface !== 'modal' &&
+        ui.voiceCoach.page === p &&
+        (ui.voiceCoach.isListening || Boolean(ui.voiceCoach.transcript) || ui.voiceCoach.hideText || (ui.voiceCoach.revealedUpTo || 0) > 0);
+      const isVoiceCurrentAyah = isVoiceActiveOnPage && ui.voiceCoach.alignment?.currentWord?.key === key;
 
       const classes = ['ayah-span'];
       if (markedType) classes.push(`marked-${markedType}`);
       if (savedErr) classes.push('student-saved-mistake', `saved-${savedErr.type}`);
-      if (isPlaying) classes.push('ayah-playing');
+      if (isPlaying || isVoiceCurrentAyah) classes.push('ayah-playing');
 
       const titleAttr = savedErr
         ? `title="${escapeHtml(`${t(ui.lang, `mistakes.${savedErr.type}`)} (${savedErr.count || 1}x)`)}"`
         : '';
 
-      html += `<span class="${classes.join(' ')}" data-ayah-key="${key}" data-surah-num="${surahNum}" data-ayah-num="${ayahNum}" data-page-num="${p}" ${opts.interactiveMark ? `data-mark-ayah="${key}"` : ''} ${opts.interactivePlay ? `data-play-ayah="${key}"` : ''} ${titleAttr}>${escapeHtml(cleanText)}<span class="ayah-num">${ayahNum}</span></span> `;
+      let renderedAyahBody = escapeHtml(cleanText);
+      if (isVoiceActiveOnPage) {
+        const wordStates = ui.voiceCoach.alignment?.wordStates || {};
+        const cursorIdx = ui.voiceCoach.alignment?.cursorIndex || 0;
+        const revealedUpTo = Math.max(cursorIdx, ui.voiceCoach.revealedUpTo || 0);
+        const tokens = cleanText.split(/\s+/).filter(Boolean);
+        renderedAyahBody = tokens
+          .map((tok) => {
+            const norm = normalizeQuranWord(tok);
+            if (!norm) return escapeHtml(tok);
+            const idx = voiceWordCounter++;
+            const st = wordStates[idx];
+            const wClasses = ['mushaf-word'];
+            if (st?.status) wClasses.push(`word-${st.status}`);
+            if (idx === cursorIdx && (ui.voiceCoach.isListening || ui.voiceCoach.transcript)) wClasses.push('word-current');
+            if (ui.voiceCoach.hideText && idx >= revealedUpTo && !st) wClasses.push('word-hidden');
+            return `<span class="${wClasses.join(' ')}" data-word-idx="${idx}">${escapeHtml(tok)}</span>`;
+          })
+          .join(' ');
+      }
+
+      html += `<span class="${classes.join(' ')}" data-ayah-key="${key}" data-surah-num="${surahNum}" data-ayah-num="${ayahNum}" data-page-num="${p}" ${opts.interactiveMark ? `data-mark-ayah="${key}"` : ''} ${opts.interactivePlay ? `data-play-ayah="${key}"` : ''} ${titleAttr}>${renderedAyahBody}<span class="ayah-num">${ayahNum}</span></span> `;
       lastSurah = surahNum;
     }
     html += `</div>`;
@@ -1706,6 +1919,8 @@ function renderMushafView() {
             : ''
         }
       </div>
+
+      ${renderVoiceRecitationCoach(ui.mushafPage, 'mushaf')}
 
       <div id="mushaf-page-host" data-surface="mushaf" data-page="${ui.mushafPage}">
         ${renderMushafPageBlock(ui.mushafPage, {
@@ -2026,6 +2241,9 @@ function renderTeacherView() {
                      </button>`
                   : ''
               }
+              <button type="button" class="btn btn-primary btn-sm" id="open-voice-coach-logger-btn">
+                ${escapeHtml(t(ui.lang, 'reciteOpenCoachInLoggerBtn'))}
+              </button>
               <button type="button" class="btn btn-gold btn-sm" id="toggle-logger-mushaf-btn">
                 ${escapeHtml(ui.showLoggerMushaf ? t(ui.lang, 'mushafHideInLogger') : t(ui.lang, 'mushafOpenInLogger'))}
               </button>
@@ -2106,6 +2324,7 @@ function renderTeacherView() {
                   const currentPageErrors = savedPages.find((g) => g.page === Number(log.startPage))?.mistakes || [];
                   return `<div style="margin-top: 12px;" class="stack-sm">
                    ${renderQuranAudioBar(log.surahNum, true)}
+                   ${renderVoiceRecitationCoach(log.startPage, 'logger')}
                    <div class="row-wrap" style="justify-content:space-between; background: var(--primary-soft); padding: 8px 10px; border-radius: 10px; gap: 8px;">
                      <div class="row-wrap" style="gap: 5px; align-items: center;">
                        <span style="font-size: 12px; font-weight: 700; color: var(--primary);">${escapeHtml(t(ui.lang, 'clickAyahActionLabel'))}</span>
@@ -3079,7 +3298,8 @@ function renderStudentView() {
             <button type="button" class="btn btn-sm" data-open-mushaf-page="${studentPage}">${escapeHtml(t(ui.lang, 'openMushafBtn'))}</button>
           </div>
         </div>
-        <div id="mushaf-page-host" data-surface="student" data-page="${studentPage}">
+        ${renderVoiceRecitationCoach(studentPage, 'student')}
+        <div id="mushaf-page-host" data-surface="student" data-page="${studentPage}" style="margin-top: 12px;">
           ${renderMushafPageBlock(studentPage, {
             interactiveMark: false,
             interactivePlay: true,
@@ -6020,6 +6240,133 @@ function bindEvents() {
       if (inp) { inp.select(); document.execCommand('copy'); }
     }
     showToast(t(ui.lang, 'linkCopied'));
+  });
+
+  // Live Voice Recitation Listener & Mistake Correction Coach bindings
+  document.getElementById('open-voice-coach-logger-btn')?.addEventListener('click', () => {
+    ui.showLoggerMushaf = true;
+    render();
+    setTimeout(() => {
+      document.getElementById('voice-recite-coach')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  });
+
+  document.getElementById('toggle-voice-listen-btn')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    const pageNum = Math.max(1, Math.min(604, Number(btn.dataset.voicePage) || getActiveListeningPage(1)));
+    const surface = btn.dataset.voiceSurface || 'mushaf';
+    if (ui.voiceCoach.isListening) {
+      speechListener.stop();
+      ui.voiceCoach.isListening = false;
+      render();
+      return;
+    }
+    // Pause Quran audio playback while listening to the student's voice so audio doesn't interfere
+    const audioEl = document.getElementById('quran-audio-player');
+    if (audioEl && !audioEl.paused) {
+      try { audioEl.pause(); } catch {}
+      ui.isAudioPlaying = false;
+    }
+    if (ui.voiceCoach.page !== pageNum) {
+      resetVoiceCoachForPage(pageNum, surface);
+    } else {
+      ui.voiceCoach.surface = surface;
+      ui.voiceCoach.errorMsg = '';
+    }
+    if (!isSpeechRecognitionSupported()) {
+      ui.voiceCoach.errorMsg = t(ui.lang, 'reciteMicUnsupportedMsg');
+      showToast(ui.voiceCoach.errorMsg);
+      render();
+      return;
+    }
+    const started = speechListener.start(ui.voiceCoach.transcript || '');
+    if (started) {
+      ui.voiceCoach.isListening = true;
+      render();
+    }
+  });
+
+  document.getElementById('voice-reset-btn')?.addEventListener('click', (e) => {
+    const pageNum = Math.max(1, Math.min(604, Number(e.currentTarget.dataset.voicePage) || getActiveListeningPage(1)));
+    const surface = e.currentTarget.dataset.voiceSurface || 'mushaf';
+    speechListener.stop();
+    speechListener.resetTranscript();
+    resetVoiceCoachForPage(pageNum, surface);
+    render();
+  });
+
+  document.getElementById('voice-hint-btn')?.addEventListener('click', (e) => {
+    const pageNum = Math.max(1, Math.min(604, Number(e.currentTarget.dataset.voicePage) || getActiveListeningPage(1)));
+    const surface = e.currentTarget.dataset.voiceSurface || 'mushaf';
+    if (ui.voiceCoach.page !== pageNum) resetVoiceCoachForPage(pageNum, surface);
+    const words = ui.mushaf ? buildPageWordStream(getPageAyahs(ui.mushaf, pageNum)) : [];
+    const cursor = ui.voiceCoach.alignment?.cursorIndex || 0;
+    const nextWord = words[Math.min(cursor, Math.max(0, words.length - 1))];
+    if (!nextWord) return;
+    ui.voiceCoach.revealedUpTo = Math.max(ui.voiceCoach.revealedUpTo || 0, cursor + 1);
+    showToast(t(ui.lang, 'reciteHintRevealedToast', { word: nextWord.raw }));
+    if (ui.voiceCoach.autoCorrectAudio) {
+      playSyncedAyah({ surahNum: nextWord.surahNum, ayahNum: nextWord.ayahNum, page: pageNum, key: nextWord.key }, { autoplay: true });
+    }
+    render();
+  });
+
+  document.getElementById('voice-hide-text-chk')?.addEventListener('change', (e) => {
+    const pageNum = Math.max(1, Math.min(604, Number(e.currentTarget.dataset.voicePage) || getActiveListeningPage(1)));
+    const surface = e.currentTarget.dataset.voiceSurface || 'mushaf';
+    if (ui.voiceCoach.page !== pageNum) resetVoiceCoachForPage(pageNum, surface);
+    ui.voiceCoach.hideText = Boolean(e.target.checked);
+    render();
+  });
+
+  document.getElementById('voice-autocorrect-audio-chk')?.addEventListener('change', (e) => {
+    ui.voiceCoach.autoCorrectAudio = Boolean(e.target.checked);
+  });
+
+  document.getElementById('voice-manual-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const pageNum = Math.max(1, Math.min(604, Number(form.dataset.voicePage) || getActiveListeningPage(1)));
+    const surface = form.dataset.voiceSurface || 'mushaf';
+    const text = document.getElementById('voice-manual-input')?.value?.trim() || '';
+    if (!text) return;
+    if (ui.voiceCoach.page !== pageNum) resetVoiceCoachForPage(pageNum, surface);
+    ui.voiceCoach.manualInput = text;
+    analyzeVoiceRecitation(pageNum, surface, text, '');
+    render();
+  });
+
+  document.querySelectorAll('[data-voice-hear-ayah]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.voiceHearAyah || '';
+      const [sStr, aStr] = key.split(':');
+      const pageNum = Number(btn.dataset.voicePage) || getActiveListeningPage(1);
+      if (ui.voiceCoach.isListening) {
+        speechListener.stop();
+        ui.voiceCoach.isListening = false;
+      }
+      playSyncedAyah({ surahNum: Number(sStr), ayahNum: Number(aStr), page: pageNum, key }, { autoplay: true });
+    });
+  });
+
+  document.getElementById('voice-apply-to-logger-btn')?.addEventListener('click', () => {
+    const al = ui.voiceCoach.alignment;
+    if (!al) return;
+    ui.markedAyahs = { ...(ui.markedAyahs || {}), ...(al.ayahMistakeMap || {}) };
+    for (const k of Object.keys(MISTAKE_WEIGHTS)) {
+      ui.logger.mistakes[k] = Number(al.mistakeCounts?.[k] || 0);
+    }
+    const errSummary = (al.mistakes || [])
+      .slice(0, 6)
+      .map((err) => `${getSurahName(err.surahNum)} ${err.ayahNum} (${err.expectedWord})`)
+      .join('، ');
+    const noteLine =
+      ui.lang === 'ar'
+        ? `تسميع صوتي (ص ${ui.voiceCoach.page}): دقة ${al.accuracy}%${errSummary ? ` · كلمات للمراجعة: ${errSummary}` : ' · ممتاز بدون أخطاء'}`
+        : `Voice check (p. ${ui.voiceCoach.page}): ${al.accuracy}% accuracy${errSummary ? ` · Review: ${errSummary}` : ' · Zero mistakes'}`;
+    ui.logger.notes = ui.logger.notes ? `${ui.logger.notes}\n${noteLine}` : noteLine;
+    showToast(t(ui.lang, 'reciteAppliedToast'));
+    render();
   });
 }
 

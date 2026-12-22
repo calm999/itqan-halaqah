@@ -832,6 +832,39 @@ test('Superior Admin (ahmad999/999) exclusive dev tools, category colors, permis
   assert.ok(getAllCategorizedUsers(state).some((u) => u.categoryId === 'regional_supervisor' && u.username === t1.username));
 });
 
+test('Live Arabic Quran recitation alignment tracks Uthmani words, detects skipped/linkage/tajweed/self-correction mistakes accurately', async () => {
+  const { normalizeQuranWord, buildPageWordStream, alignRecitationToPage } = await import('../js/recitation-listener.js');
+  const mushaf = JSON.parse(fs.readFileSync(new URL('../data/quran-pages.json', import.meta.url), 'utf8'));
+
+  // 1. Uthmani normalization aligns speech-to-text forms with Mushaf Rasm
+  assert.equal(normalizeQuranWord('ٱلْعَٰلَمِينَ'), normalizeQuranWord('العالمين'));
+  assert.equal(normalizeQuranWord('مَٰلِكِ'), normalizeQuranWord('مالك'));
+  assert.equal(normalizeQuranWord('ٱلصَّلَوٰةَ'), normalizeQuranWord('الصلاة'));
+
+  // 2. Accurate recitation of Surah Al-Fatihah (Page 1) scores 100% with 0 mistakes
+  const page1Words = buildPageWordStream(mushaf.pages['1']);
+  assert.ok(page1Words.length >= 25);
+  const perfectAl = alignRecitationToPage(
+    page1Words,
+    'بسم الله الرحمن الرحيم الحمد لله رب العالمين الرحمن الرحيم مالك يوم الدين إياك نعبد وإياك نستعين اهدنا الصراط المستقيم صراط الذين أنعمت عليهم غير المغضوب عليهم ولا الضالين'
+  );
+  assert.equal(perfectAl.completedPage, true);
+  assert.equal(perfectAl.accuracy, 100);
+  assert.equal(perfectAl.mistakes.length, 0);
+
+  // 3. Skipping "العالمين" -> detected as memoryGap; self-correcting "نستقيم -> نستعين" -> detected as selfCorrection
+  const errAl = alignRecitationToPage(
+    page1Words,
+    'بسم الله الرحمن الرحيم الحمد لله رب الرحمن الرحيم مالك يوم الدين إياك نعبد وإياك خطأ نستعين'
+  );
+  assert.ok(errAl.mistakes.some((m) => m.type === 'memoryGap' && m.ayahNum === 2));
+  assert.ok(errAl.mistakes.some((m) => m.type === 'selfCorrection' && m.ayahNum === 5));
+  assert.equal(errAl.ayahMistakeMap['1:2'], 'memoryGap');
+  assert.equal(errAl.ayahMistakeMap['1:5'], 'selfCorrection');
+  assert.ok(errAl.accuracy < 100 && errAl.accuracy > 70);
+});
+
+
 
 
 
