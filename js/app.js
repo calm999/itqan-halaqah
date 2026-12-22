@@ -1569,10 +1569,10 @@ function renderVoiceRecitationCoach(pageNum, surface = 'mushaf') {
 
       <details ${!micSupported ? 'open' : ''}>
         <summary style="cursor:pointer; font-size: 12px; font-weight: 700; color: var(--primary);">${escapeHtml(t(ui.lang, 'reciteManualTestToggle'))}</summary>
-        <form id="voice-manual-form" data-voice-page="${p}" data-voice-surface="${surface}" class="row-wrap" style="margin-top: 8px; gap: 6px;">
+        <div id="voice-manual-form" data-voice-page="${p}" data-voice-surface="${surface}" class="row-wrap" style="margin-top: 8px; gap: 6px;">
           <input id="voice-manual-input" class="input" dir="rtl" style="flex:1; min-width: 200px;" placeholder="${escapeHtml(t(ui.lang, 'reciteManualTestPlaceholder'))}" value="${escapeHtml(isSamePage ? ui.voiceCoach.manualInput : '')}" />
-          <button type="submit" class="btn btn-primary btn-sm" id="voice-manual-submit-btn">${escapeHtml(t(ui.lang, 'reciteManualAnalyzeBtn'))}</button>
-        </form>
+          <button type="button" class="btn btn-primary btn-sm" id="voice-manual-submit-btn">${escapeHtml(t(ui.lang, 'reciteManualAnalyzeBtn'))}</button>
+        </div>
       </details>
     </div>
   `;
@@ -6323,17 +6323,24 @@ function bindEvents() {
     ui.voiceCoach.autoCorrectAudio = Boolean(e.target.checked);
   });
 
-  document.getElementById('voice-manual-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const pageNum = Math.max(1, Math.min(604, Number(form.dataset.voicePage) || getActiveListeningPage(1)));
-    const surface = form.dataset.voiceSurface || 'mushaf';
+  const runManualVoiceCheck = () => {
+    const wrap = document.getElementById('voice-manual-form');
+    const pageNum = Math.max(1, Math.min(604, Number(wrap?.dataset.voicePage) || getActiveListeningPage(1)));
+    const surface = wrap?.dataset.voiceSurface || 'mushaf';
     const text = document.getElementById('voice-manual-input')?.value?.trim() || '';
     if (!text) return;
     if (ui.voiceCoach.page !== pageNum) resetVoiceCoachForPage(pageNum, surface);
     ui.voiceCoach.manualInput = text;
     analyzeVoiceRecitation(pageNum, surface, text, '');
     render();
+  };
+  document.getElementById('voice-manual-submit-btn')?.addEventListener('click', runManualVoiceCheck);
+  document.getElementById('voice-manual-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      runManualVoiceCheck();
+    }
   });
 
   document.querySelectorAll('[data-voice-hear-ayah]').forEach((btn) => {
