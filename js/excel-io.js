@@ -549,13 +549,22 @@ export async function parseSpreadsheetFile(fileName, arrayBuffer) {
 }
 
 /**
- * Parses an uploaded .xlsx, .csv, .tsv, or .json file into normalized workbook structure or JSON backup.
+ * Parses an uploaded .xlsx, .docx, .doc, .csv, .tsv, or .json file into normalized workbook structure or JSON backup.
  */
 export async function parseImportFile(fileName, arrayBuffer) {
   const lower = String(fileName || '').toLowerCase();
   const bytes = new Uint8Array(arrayBuffer);
   const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
-  if (lower.endsWith('.xlsx') || isZip) {
+  if (isZip) {
+    if (lower.endsWith('.docx')) {
+      const sheets = await parseWordDocxTables(arrayBuffer);
+      return { kind: 'workbook', sheets };
+    }
+    const entries = await readZipEntries(arrayBuffer);
+    if (entries['word/document.xml']) {
+      const sheets = await parseWordDocxTables(arrayBuffer);
+      return { kind: 'workbook', sheets };
+    }
     const sheets = await parseXlsxWorkbook(arrayBuffer);
     return { kind: 'workbook', sheets };
   }
@@ -567,7 +576,13 @@ export async function parseImportFile(fileName, arrayBuffer) {
         return { kind: 'json', data: parsed };
       }
     } catch {
-      // fall through to CSV/TSV
+      // fall through to Word/CSV
+    }
+  }
+  if (lower.endsWith('.doc') || lower.endsWith('.htm') || lower.endsWith('.html') || /<table\b/i.test(text)) {
+    const htmlSheets = parseHtmlDocTables(text);
+    if (htmlSheets.length > 0) {
+      return { kind: 'workbook', sheets: htmlSheets };
     }
   }
   const rows = parseCsvRows(text);
@@ -741,7 +756,7 @@ export function importCirclesFromRows(state, rows) {
 /**
  * Imports students (and creates any new circles automatically) from parsed Excel/CSV rows.
  */
-export function importStudentsFromRows(state, rows) {
+export function importStudentsFromRows(state, rows, { defaultCircleId = '', restrictToCircleIds = null } = {}) {
   if (!Array.isArray(rows) || rows.length < 2) {
     return { added: 0, updated: 0, circlesCreated: 0 };
   }
@@ -757,7 +772,11 @@ export function importStudentsFromRows(state, rows) {
   const idxCurrentJuz = findColIndex(headers, ['الجزء الحالي', 'active juz', 'current juz', 'الجزء']);
   const idxBasePages = findColIndex(headers, ['صفحات الجزء', 'base pages']);
   const idxCompletedJuz = findColIndex(headers, ['الأجزاء المكتملة', 'completed juz']);
+  const idxLastPage = findColIndex(headers, ['آخر صفحة', 'last page']);
+  const idxParentWa = findColIndex(headers, ['واتساب ولي الأمر', 'parent whatsapp', 'واتساب', 'whatsapp']);
+  const idxParentEmail = findColIndex(headers, ['بريد ولي الأمر', 'parent email', 'البريد', 'email']);
 
+  const allowedSet = restrictToCircleIds ? new Set(restrictToCircleIds) : null;
   let added = 0;
   let updated = 0;
   let circlesCreated = 0;
@@ -776,7 +795,7 @@ export function importStudentsFromRows(state, rows) {
         (rawCircle && (c.id === rawCircle || c.nameAr === rawCircle || c.nameEn.toLowerCase() === rawCircle.toLowerCase())) ||
         (rawCircleEn && c.nameEn.toLowerCase() === rawCircleEn.toLowerCase())
     );
-    if (!circle && rawCircle) {
+    if (!circle && rawCircle && !allowedSet) {
       circle = {
         id: `c_imp_${Date.now()}_${circlesCreated}`,
         nameAr: rawCircle,
@@ -788,7 +807,11 @@ export function importStudentsFromRows(state, rows) {
       state.circles.push(circle);
       circlesCreated++;
     }
-    const circleId = circle ? circle.id : state.circles[0]?.id || '';
+    let circleId = circle ? circle.id : (defaultCircleId || state.circles[0]?.id || '');
+    if (allowedSet && !allowedSet.has(circleId)) {
+      circleId = defaultCircleId && allowedSet.has(defaultCircleId) ? defaultCircleId : ([...allowedSet][0] || circleId);
+    }
+
     const stage = normalizeStage(idxStage >= 0 ? r[idxStage] : 'primary');
     const username = idxUser >= 0 ? String(r[idxUser] || '').trim() : '';
     const password = idxPass >= 0 ? String(r[idxPass] || '').trim() : '';
@@ -796,6 +819,10 @@ export function importStudentsFromRows(state, rows) {
     const currentJuz = currentJuzRaw >= 1 && currentJuzRaw <= 30 ? Math.round(currentJuzRaw) : 30;
     const basePagesRaw = Number(idxBasePages >= 0 ? r[idxBasePages] : 0);
     const currentJuzBasePages = Number.isFinite(basePagesRaw) && basePagesRaw >= 0 ? basePagesRaw : 0;
+    const lastPageRaw = Number(idxLastPage >= 0 ? r[idxLastPage] : 0);
+    const lastRecitationPage = lastPageRaw >= 1 && lastPageRaw <= 604 ? Math.round(lastPageRaw) : 0;
+    const parentWhatsapp = idxParentWa >= 0 ? String(r[idxParentWa] || '').trim() : '';
+    const parentEmail = idxParentEmail >= 0 ? String(r[idxParentEmail] || '').trim() : '';
     const completedJuz =
       idxCompletedJuz >= 0 && r[idxCompletedJuz]
         ? String(r[idxCompletedJuz])
@@ -811,14 +838,18 @@ export function importStudentsFromRows(state, rows) {
         (nameEn && s.nameEn.toLowerCase() === nameEn.toLowerCase())
     );
     if (existing) {
+      if (allowedSet && !allowedSet.has(existing.circleId)) continue;
       existing.nameAr = nameAr || existing.nameAr;
       existing.nameEn = nameEn || existing.nameEn;
-      if (circleId) existing.circleId = circleId;
+      if (circleId && (!allowedSet || allowedSet.has(circleId))) existing.circleId = circleId;
       existing.stage = stage;
       if (username) existing.username = username;
       if (password) existing.password = password;
       existing.currentJuz = currentJuz;
       if (idxBasePages >= 0) existing.currentJuzBasePages = currentJuzBasePages;
+      if (lastRecitationPage > 0) existing.lastRecitationPage = lastRecitationPage;
+      if (parentWhatsapp) existing.parentWhatsapp = parentWhatsapp;
+      if (parentEmail) existing.parentEmail = parentEmail;
       if (completedJuz.length > 0) existing.completedJuz = Array.from(new Set(completedJuz));
       updated++;
     } else {
@@ -830,6 +861,9 @@ export function importStudentsFromRows(state, rows) {
         stage,
         username: username || `st${(Date.now() % 10000)}${i}`,
         password: password || '123',
+        parentWhatsapp,
+        parentEmail,
+        lastRecitationPage,
         completedJuz: Array.from(new Set(completedJuz)),
         currentJuz,
         currentJuzBasePages,
@@ -964,7 +998,11 @@ export function importAttendanceFromRows(state, rows) {
  * Imports a full multi-sheet workbook (Teachers -> Circles -> Students -> Sessions -> Attendance)
  * OR a complete JSON backup into `state`.
  */
-export function importWorkbookToState(state, parsed, { replaceAll = false } = {}) {
+export function importWorkbookToState(
+  state,
+  parsed,
+  { replaceAll = false, defaultCircleId = '', restrictToCircleIds = null, studentsOnly = false } = {}
+) {
   const stats = {
     teachersAdded: 0,
     teachersUpdated: 0,
@@ -1100,18 +1138,20 @@ export function importWorkbookToState(state, parsed, { replaceAll = false } = {}
   }
 
   // Import in dependency order: Teachers -> Circles -> Students -> Sessions -> Attendance
-  for (const rows of buckets.teachers) {
-    const r = importTeachersFromRows(state, rows);
-    stats.teachersAdded += r.added;
-    stats.teachersUpdated += r.updated;
-  }
-  for (const rows of buckets.circles) {
-    const r = importCirclesFromRows(state, rows);
-    stats.circlesAdded += r.added;
-    stats.circlesUpdated += r.updated;
+  if (!studentsOnly) {
+    for (const rows of buckets.teachers) {
+      const r = importTeachersFromRows(state, rows);
+      stats.teachersAdded += r.added;
+      stats.teachersUpdated += r.updated;
+    }
+    for (const rows of buckets.circles) {
+      const r = importCirclesFromRows(state, rows);
+      stats.circlesAdded += r.added;
+      stats.circlesUpdated += r.updated;
+    }
   }
   for (const rows of buckets.students) {
-    const r = importStudentsFromRows(state, rows);
+    const r = importStudentsFromRows(state, rows, { defaultCircleId, restrictToCircleIds });
     stats.studentsAdded += r.added;
     stats.studentsUpdated += r.updated;
     stats.circlesAdded += r.circlesCreated;
@@ -1322,3 +1362,272 @@ export function buildFullSheets(state, summary, getCircle, getTeacherName, getSu
 export function buildFullWorkbookXlsx(state, summary, getCircle, getTeacherName, getSurahName, lang = 'ar') {
   return buildWorkbookXlsx(buildFullSheets(state, summary, getCircle, getTeacherName, getSurahName, lang));
 }
+
+// ---------------- MICROSOFT WORD (.DOCX) EXPORT & IMPORT ----------------
+
+/**
+ * Generates a genuine OOXML Microsoft Word (.docx) document as Uint8Array with RTL Arabic table support.
+ * Compatible with Microsoft Word, Google Docs, Apple Pages, LibreOffice, and re-importable back into Itqan.
+ */
+export function buildWordDocx({ title = '', subtitle = '', tables = [], rtl = true } = {}) {
+  const safeTables = Array.isArray(tables) ? tables : [];
+  const bidiPPr = rtl ? '<w:bidi/><w:jc w:val="right"/>' : '<w:jc w:val="left"/>';
+  const rPrFont = '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/>';
+  const rtlRun = rtl ? '<w:rtl/>' : '';
+
+  const buildPara = (text, { bold = false, size = 22, color = '1F2937', spaceAfter = 120 } = {}) =>
+    `<w:p><w:pPr>${bidiPPr}<w:spacing w:after="${spaceAfter}"/></w:pPr>` +
+    `<w:r><w:rPr>${rPrFont}${rtlRun}${bold ? '<w:b/><w:bCs/>' : ''}<w:color w:val="${color}"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr>` +
+    `<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r></w:p>`;
+
+  const buildTableXml = (tbl) => {
+    const rows = tbl.rows || [];
+    if (rows.length === 0) return '';
+    const headingXml = tbl.heading ? buildPara(tbl.heading, { bold: true, size: 26, color: '0F6E56', spaceAfter: 100 }) : '';
+    const trXml = rows
+      .map((row, rIdx) => {
+        const isHeader = rIdx === 0;
+        const fill = isHeader ? '0F6E56' : rIdx % 2 === 1 ? 'FFFFFF' : 'F4F8F6';
+        const txtColor = isHeader ? 'FFFFFF' : '1F2937';
+        const cells = (row || [])
+          .map((cellVal) => {
+            const cellText = String(cellVal ?? '');
+            return (
+              `<w:tc><w:tcPr>` +
+              `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` +
+              `<w:tcMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tcMar>` +
+              `</w:tcPr>` +
+              `<w:p><w:pPr>${bidiPPr}<w:spacing w:after="0"/></w:pPr>` +
+              `<w:r><w:rPr>${rPrFont}${rtlRun}${isHeader ? '<w:b/><w:bCs/>' : ''}<w:color w:val="${txtColor}"/><w:sz w:val="${isHeader ? 20 : 19}"/><w:szCs w:val="${isHeader ? 20 : 19}"/></w:rPr>` +
+              `<w:t xml:space="preserve">${xmlEsc(cellText)}</w:t></w:r></w:p></w:tc>`
+            );
+          })
+          .join('');
+        return `<w:tr>${isHeader ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells}</w:tr>`;
+      })
+      .join('');
+
+    return (
+      headingXml +
+      `<w:tbl><w:tblPr>` +
+      `<w:tblW w:w="0" w:type="auto"/>` +
+      `${rtl ? '<w:bidiVisual/>' : ''}` +
+      `<w:tblBorders>` +
+      `<w:top w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>` +
+      `<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>` +
+      `<w:left w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>` +
+      `<w:right w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>` +
+      `<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>` +
+      `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>` +
+      `</w:tblBorders>` +
+      `</w:tblPr>${trXml}</w:tbl>` +
+      `<w:p><w:pPr><w:spacing w:after="160"/></w:pPr></w:p>`
+    );
+  };
+
+  const bodyParts = [];
+  if (title) bodyParts.push(buildPara(title, { bold: true, size: 32, color: '0F6E56', spaceAfter: 80 }));
+  if (subtitle) bodyParts.push(buildPara(subtitle, { bold: false, size: 20, color: '475569', spaceAfter: 180 }));
+  for (const tbl of safeTables) bodyParts.push(buildTableXml(tbl));
+
+  const documentXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `<w:body>${bodyParts.join('')}` +
+    `<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr>` +
+    `</w:body></w:document>`;
+
+  const contentTypes =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+    `<Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+    `</Types>`;
+
+  const rootRels =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+    `</Relationships>`;
+
+  const docRels =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`;
+
+  return buildZip([
+    { name: '[Content_Types].xml', content: contentTypes },
+    { name: '_rels/.rels', content: rootRels },
+    { name: 'word/_rels/document.xml.rels', content: docRels },
+    { name: 'word/document.xml', content: documentXml },
+  ]);
+}
+
+/**
+ * Extracts all tables from a Microsoft Word (.docx) OOXML archive into workbook-style sheets.
+ */
+export async function parseWordDocxTables(arrayBuffer) {
+  const files = await readZipEntries(arrayBuffer);
+  const docXml = files['word/document.xml'];
+  if (!docXml) return [];
+
+  const sheets = [];
+  const tblRegex = /<w:tbl\b[\s\S]*?<\/w:tbl>/g;
+  let tblMatch;
+  let idx = 1;
+  while ((tblMatch = tblRegex.exec(docXml)) !== null) {
+    const tblXml = tblMatch[0];
+    const rows = [];
+    const trRegex = /<w:tr\b[\s\S]*?<\/w:tr>/g;
+    let trMatch;
+    while ((trMatch = trRegex.exec(tblXml)) !== null) {
+      const trXml = trMatch[0];
+      const row = [];
+      const tcRegex = /<w:tc\b[\s\S]*?<\/w:tc>/g;
+      let tcMatch;
+      while ((tcMatch = tcRegex.exec(trXml)) !== null) {
+        const tcXml = tcMatch[0];
+        const paraTexts = [];
+        const pRegex = /<w:p\b[\s\S]*?<\/w:p>/g;
+        let pMatch;
+        while ((pMatch = pRegex.exec(tcXml)) !== null) {
+          const runs = [];
+          const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
+          let tMatch;
+          while ((tMatch = tRegex.exec(pMatch[0])) !== null) {
+            runs.push(xmlUnesc(tMatch[1]));
+          }
+          const line = runs.join('').trim();
+          if (line) paraTexts.push(line);
+        }
+        row.push(paraTexts.join(' ').trim());
+      }
+      if (row.some((c) => c !== '')) rows.push(row);
+    }
+    if (rows.length >= 2) {
+      sheets.push({ name: `WordTable${idx++}`, rows });
+    }
+  }
+  return sheets;
+}
+
+/**
+ * Parses HTML-based Word (.doc / .html) tables into workbook-style sheets.
+ */
+export function parseHtmlDocTables(htmlText) {
+  const clean = String(htmlText || '');
+  const sheets = [];
+  const tblRegex = /<table\b[\s\S]*?<\/table>/gi;
+  let tblMatch;
+  let idx = 1;
+  while ((tblMatch = tblRegex.exec(clean)) !== null) {
+    const rows = [];
+    const trRegex = /<tr\b[\s\S]*?<\/tr>/gi;
+    let trMatch;
+    while ((trMatch = trRegex.exec(tblMatch[0])) !== null) {
+      const row = [];
+      const cellRegex = /<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi;
+      let cellMatch;
+      while ((cellMatch = cellRegex.exec(trMatch[0])) !== null) {
+        const plain = xmlUnesc(cellMatch[1].replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim());
+        row.push(plain);
+      }
+      if (row.some((c) => c !== '')) rows.push(row);
+    }
+    if (rows.length >= 2) {
+      sheets.push({ name: `WordTable${idx++}`, rows });
+    }
+  }
+  return sheets;
+}
+
+/**
+ * Builds Teacher-scoped student sheets (Students, Recitations, Attendance) for Excel or Word export.
+ */
+export function buildTeacherStudentSheets(students, sessions, attendance, calcStudentAnalytics, getCircle, getSurahName, lang = 'ar') {
+  const isAr = lang === 'ar';
+  const studentList = Array.isArray(students) ? students : [];
+  const studentIds = new Set(studentList.map((s) => s.id));
+
+  const studentsRows = [
+    isAr
+      ? ['الاسم بالعربية', 'الاسم بالإنجليزية', 'الحلقة', 'المرحلة', 'الجزء الحالي', 'آخر صفحة', 'الإتقان %', 'الحضور %', 'اسم المستخدم', 'كلمة المرور', 'واتساب ولي الأمر', 'بريد ولي الأمر']
+      : ['Student (AR)', 'Student (EN)', 'Circle', 'Stage', 'Active Juz', 'Last Page', 'Mastery %', 'Attendance %', 'Username', 'Password', 'Parent WhatsApp', 'Parent Email'],
+  ];
+  for (const st of studentList) {
+    const an = calcStudentAnalytics(st, sessions, attendance);
+    const c = getCircle(st.circleId);
+    studentsRows.push([
+      st.nameAr,
+      st.nameEn,
+      isAr ? c.nameAr : c.nameEn,
+      getStageLabel(st.stage, lang),
+      an.activeJuz.num,
+      st.lastRecitationPage || '',
+      an.overallMasteryScore,
+      an.attendanceRate,
+      st.username || '',
+      st.password || '',
+      st.parentWhatsapp || st.whatsapp || '',
+      st.parentEmail || st.email || '',
+    ]);
+  }
+
+  const typeLabel = (tp) =>
+    isAr
+      ? tp === 'murajaah_far' ? 'مراجعة بعيدة' : tp === 'murajaah_near' ? 'مراجعة قريبة' : 'حفظ جديد'
+      : tp === 'murajaah_far' ? 'Far Review' : tp === 'murajaah_near' ? 'Near Review' : 'New Hifz';
+
+  const sessionsRows = [
+    isAr
+      ? ['التاريخ', 'الطالب', 'نوع التسميع', 'رقم السورة', 'السورة', 'من صفحة', 'إلى صفحة', 'الصفحات', 'الجزء', 'فتح (0.85)', 'ربط (0.50)', 'تجويد (0.25)', 'تصحيح ذاتي (0.05)', 'ملاحظات']
+      : ['Date', 'Student', 'Type', 'Surah #', 'Surah', 'Start Page', 'End Page', 'Pages', 'Juz', 'Memory Gap', 'Linkage', 'Tajweed', 'Self-Correction', 'Notes'],
+  ];
+  for (const s of (sessions || []).filter((x) => studentIds.has(x.studentId))) {
+    const st = studentList.find((x) => x.id === s.studentId);
+    sessionsRows.push([
+      s.date,
+      st ? (isAr ? st.nameAr : st.nameEn) : s.studentId,
+      typeLabel(s.type),
+      s.surahNum,
+      getSurahName(s.surahNum),
+      s.startPage,
+      s.endPage,
+      s.pagesRecited,
+      s.juz || 30,
+      s.mistakes?.memoryGap || 0,
+      s.mistakes?.linkage || 0,
+      s.mistakes?.tajweed || 0,
+      s.mistakes?.selfCorrection || 0,
+      s.notes || '',
+    ]);
+  }
+
+  const attLabel = (st) =>
+    isAr
+      ? st === 'present' ? 'حاضر' : st === 'late' ? 'متأخر' : st === 'excused' ? 'بعذر' : 'غائب'
+      : st;
+
+  const attendanceRows = [
+    isAr ? ['التاريخ', 'الطالب', 'الحالة'] : ['Date', 'Student', 'Status'],
+  ];
+  for (const a of (attendance || []).filter((x) => studentIds.has(x.studentId))) {
+    const st = studentList.find((x) => x.id === a.studentId);
+    attendanceRows.push([a.date, st ? (isAr ? st.nameAr : st.nameEn) : a.studentId, attLabel(a.status)]);
+  }
+
+  return [
+    { name: isAr ? 'الطلاب' : 'Students', rows: studentsRows, rtl: isAr },
+    { name: isAr ? 'سجل التسميع' : 'Recitations', rows: sessionsRows, rtl: isAr },
+    { name: isAr ? 'الحضور' : 'Attendance', rows: attendanceRows, rtl: isAr },
+  ];
+}
+
+export function buildTeacherStudentsWordDocx({ title, subtitle, sheets, lang = 'ar' }) {
+  const isAr = lang === 'ar';
+  const tables = (sheets || [])
+    .filter((sh) => Array.isArray(sh.rows) && sh.rows.length > 0)
+    .map((sh) => ({ heading: sh.name, rows: sh.rows }));
+  return buildWordDocx({ title, subtitle, tables, rtl: isAr });
+}
+

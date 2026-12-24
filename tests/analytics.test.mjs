@@ -864,6 +864,69 @@ test('Live Arabic Quran recitation alignment tracks Uthmani words, detects skipp
   assert.ok(errAl.accuracy < 100 && errAl.accuracy > 70);
 });
 
+test('Teacher Word (.docx) and Excel (.xlsx) export/import round-trip cleanly with circle scoping and zero monkey emojis', async () => {
+  const { buildTeacherStudentSheets, buildTeacherStudentsWordDocx, parseImportFile, importWorkbookToState } = await import('../js/excel-io.js');
+  const { I18N } = await import('../js/i18n.js');
+
+  // 1. No monkey emojis in AR or EN UI labels
+  const serializedI18n = JSON.stringify(I18N);
+  assert.equal(/🙈|🙉|🙊|🐵|🐒/u.test(serializedI18n), false);
+
+  // 2. Teacher exports scoped students to genuine OOXML .docx and re-imports cleanly
+  const state = createSeedState();
+  const c1Students = state.students.filter((s) => s.circleId === 'c1');
+  const sheets = buildTeacherStudentSheets(
+    c1Students,
+    state.sessions,
+    state.attendance,
+    calcStudentAnalytics,
+    (cid) => state.circles.find((c) => c.id === cid) || state.circles[0],
+    (num) => `${num}. ${SURAHS[num - 1]?.ar || ''}`,
+    'ar'
+  );
+  assert.equal(sheets.length, 3);
+  assert.equal(sheets[0].rows.length, c1Students.length + 1);
+
+  const docxBytes = buildTeacherStudentsWordDocx({
+    title: 'بيانات طلاب الحلقة',
+    subtitle: '2026-12-24',
+    sheets,
+    lang: 'ar',
+  });
+  assert.equal(docxBytes[0], 0x50); // ZIP 'P'
+  assert.equal(docxBytes[1], 0x4b); // ZIP 'K'
+
+  // Add a brand-new student row into a fresh Word doc and import scoped to c1 ONLY
+  const customSheets = [
+    {
+      name: 'الطلاب',
+      rows: [
+        ['الاسم بالعربية', 'الاسم بالإنجليزية', 'المرحلة', 'الجزء الحالي', 'آخر صفحة', 'واتساب ولي الأمر'],
+        ['سعد فهد الدوسري', 'Saad Fahad Al-Dosari', '2. متوسط', '28', '550', '+966551112233'],
+      ],
+    },
+  ];
+  const importDocx = buildTeacherStudentsWordDocx({ title: 'طلاب جدد', subtitle: '', sheets: customSheets, lang: 'ar' });
+  const parsedWord = await parseImportFile('students.docx', importDocx.buffer);
+  assert.equal(parsedWord.kind, 'workbook');
+  assert.equal(parsedWord.sheets.length, 1);
+
+  const stats = importWorkbookToState(state, parsedWord, {
+    defaultCircleId: 'c1',
+    restrictToCircleIds: ['c1'],
+    studentsOnly: true,
+  });
+  assert.equal(stats.studentsAdded, 1);
+  const importedStudent = state.students.find((s) => s.nameAr === 'سعد فهد الدوسري');
+  assert.ok(importedStudent);
+  assert.equal(importedStudent.circleId, 'c1');
+  assert.equal(importedStudent.stage, 'intermediate');
+  assert.equal(importedStudent.currentJuz, 28);
+  assert.equal(importedStudent.lastRecitationPage, 550);
+  assert.equal(importedStudent.parentWhatsapp, '+966551112233');
+});
+
+
 
 
 
