@@ -72,8 +72,44 @@
   ],
   "version": 6,
   "requests": [],
-  "revision": 19,
+  "revision": 20,
   "sessions": [
+    {
+      "id": "sess_1798123101766_shxl",
+      "studentId": "st6",
+      "date": "2026-12-24",
+      "type": "murajaah_near",
+      "surahNum": 78,
+      "startAyah": 1,
+      "endAyah": 5,
+      "startPage": 582,
+      "endPage": 582,
+      "pagesRecited": 0.25,
+      "juz": 30,
+      "mistakes": {
+        "memoryGap": 1,
+        "linkage": 0,
+        "tajweed": 0,
+        "selfCorrection": 0
+      },
+      "markedAyahs": {
+        "78:1": "memoryGap"
+      },
+      "ayahErrors": [
+        {
+          "key": "78:1",
+          "surahNum": 78,
+          "ayahNum": 1,
+          "page": 582,
+          "type": "memoryGap"
+        }
+      ],
+      "notes": "",
+      "recordedById": "t3",
+      "recordedByName": "عرفات عادل",
+      "isSubstitute": false,
+      "syncStatus": "synced"
+    },
     {
       "id": "sess_1798122989955_2wrx",
       "studentId": "st6",
@@ -1051,6 +1087,15 @@
             "count": 1,
             "lastDate": "2026-12-24",
             "sessionId": "sess_1798122989955_2wrx"
+          },
+          "78:1": {
+            "surahNum": 78,
+            "ayahNum": 1,
+            "page": 582,
+            "type": "memoryGap",
+            "count": 1,
+            "lastDate": "2026-12-24",
+            "sessionId": "sess_1798123101766_shxl"
           }
         }
       },
@@ -1375,7 +1420,7 @@
     }
   ],
   "syncQueue": [],
-  "updatedAt": "2026-12-24T14:36:29.956Z",
+  "updatedAt": "2026-12-24T14:38:21.766Z",
   "attendance": [
     {
       "id": "att_st7_1798120969421",
@@ -1749,7 +1794,7 @@
     "lastBackupDate": "2026-12-17",
     "lastBackupSentAt": "2026-12-17T17:58:39.504Z",
     "lastBackupStatus": "sent",
-    "lastGithubCommitAt": "2026-12-24T14:03:44.825Z"
+    "lastGithubCommitAt": "2026-12-24T14:36:29.956Z"
   },
   "userCategories": {
     "superior": {
@@ -1794,5 +1839,5 @@
     }
   },
   "archivedStudents": [],
-  "exportedAt": "2026-12-24T14:36:31.558Z"
+  "exportedAt": "2026-12-24T14:38:23.378Z"
 }
