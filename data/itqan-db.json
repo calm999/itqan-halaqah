@@ -72,8 +72,82 @@
   ],
   "version": 6,
   "requests": [],
-  "revision": 17,
+  "revision": 18,
   "sessions": [
+    {
+      "id": "sess_1798121024823_6gz7",
+      "studentId": "st7",
+      "date": "2026-12-24",
+      "type": "hifz",
+      "surahNum": 66,
+      "startPage": 560,
+      "endPage": 561,
+      "pagesRecited": 2,
+      "juz": 28,
+      "mistakes": {
+        "memoryGap": 5,
+        "linkage": 1,
+        "tajweed": 0,
+        "selfCorrection": 0
+      },
+      "markedAyahs": {
+        "68:49": "memoryGap",
+        "69:1": "memoryGap",
+        "69:7": "memoryGap",
+        "66:1": "memoryGap",
+        "66:7": "memoryGap",
+        "66:4": "linkage"
+      },
+      "ayahErrors": [
+        {
+          "key": "68:49",
+          "surahNum": 68,
+          "ayahNum": 49,
+          "page": 566,
+          "type": "memoryGap"
+        },
+        {
+          "key": "69:1",
+          "surahNum": 69,
+          "ayahNum": 1,
+          "page": 566,
+          "type": "memoryGap"
+        },
+        {
+          "key": "69:7",
+          "surahNum": 69,
+          "ayahNum": 7,
+          "page": 566,
+          "type": "memoryGap"
+        },
+        {
+          "key": "66:1",
+          "surahNum": 66,
+          "ayahNum": 1,
+          "page": 560,
+          "type": "memoryGap"
+        },
+        {
+          "key": "66:7",
+          "surahNum": 66,
+          "ayahNum": 7,
+          "page": 560,
+          "type": "memoryGap"
+        },
+        {
+          "key": "66:4",
+          "surahNum": 66,
+          "ayahNum": 4,
+          "page": 560,
+          "type": "linkage"
+        }
+      ],
+      "notes": "",
+      "recordedById": "t3",
+      "recordedByName": "عرفات عادل",
+      "isSubstitute": false,
+      "syncStatus": "synced"
+    },
     {
       "id": "sess_1797429442396_95k6",
       "juz": 29,
@@ -897,6 +971,35 @@
         30
       ],
       "mushafMistakes": {
+        "560": {
+          "66:1": {
+            "surahNum": 66,
+            "ayahNum": 1,
+            "page": 560,
+            "type": "memoryGap",
+            "count": 1,
+            "lastDate": "2026-12-24",
+            "sessionId": "sess_1798121024823_6gz7"
+          },
+          "66:7": {
+            "surahNum": 66,
+            "ayahNum": 7,
+            "page": 560,
+            "type": "memoryGap",
+            "count": 1,
+            "lastDate": "2026-12-24",
+            "sessionId": "sess_1798121024823_6gz7"
+          },
+          "66:4": {
+            "surahNum": 66,
+            "ayahNum": 4,
+            "page": 560,
+            "type": "linkage",
+            "count": 1,
+            "lastDate": "2026-12-24",
+            "sessionId": "sess_1798121024823_6gz7"
+          }
+        },
         "566": {
           "68:48": {
             "surahNum": 68,
@@ -915,13 +1018,40 @@
             "count": 1,
             "lastDate": "2026-12-16",
             "sessionId": "sess_1797429442396_95k6"
+          },
+          "68:49": {
+            "surahNum": 68,
+            "ayahNum": 49,
+            "page": 566,
+            "type": "memoryGap",
+            "count": 1,
+            "lastDate": "2026-12-24",
+            "sessionId": "sess_1798121024823_6gz7"
+          },
+          "69:1": {
+            "surahNum": 69,
+            "ayahNum": 1,
+            "page": 566,
+            "type": "memoryGap",
+            "count": 1,
+            "lastDate": "2026-12-24",
+            "sessionId": "sess_1798121024823_6gz7"
+          },
+          "69:7": {
+            "surahNum": 69,
+            "ayahNum": 7,
+            "page": 566,
+            "type": "memoryGap",
+            "count": 1,
+            "lastDate": "2026-12-24",
+            "sessionId": "sess_1798121024823_6gz7"
           }
         }
       },
       "parentWhatsapp": "",
-      "lastRecitationPage": 566,
+      "lastRecitationPage": 561,
       "currentJuzBasePages": 0,
-      "lastRecitationSurah": 68
+      "lastRecitationSurah": 66
     },
     {
       "id": "st8",
@@ -1129,7 +1259,7 @@
     }
   ],
   "syncQueue": [],
-  "updatedAt": "2026-12-24T14:02:51.548Z",
+  "updatedAt": "2026-12-24T14:03:44.825Z",
   "attendance": [
     {
       "id": "att_st7_1798120969421",
@@ -1503,7 +1633,7 @@
     "lastBackupDate": "2026-12-17",
     "lastBackupSentAt": "2026-12-17T17:58:39.504Z",
     "lastBackupStatus": "sent",
-    "lastGithubCommitAt": "2026-12-22T14:02:42.783Z"
+    "lastGithubCommitAt": "2026-12-24T14:02:51.548Z"
   },
   "userCategories": {
     "superior": {
@@ -1548,5 +1678,5 @@
     }
   },
   "archivedStudents": [],
-  "exportedAt": "2026-12-24T14:02:52.985Z"
+  "exportedAt": "2026-12-24T14:03:46.478Z"
 }
