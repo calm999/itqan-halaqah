@@ -1,7 +1,9 @@
 // Zero-dependency Real-Time Cloud Sync Engine (Supabase REST + Realtime WebSocket + Smart Polling Fallback)
 // Allows Supervisors, Teachers, Students, and Parents on different phones to sync live automatically.
+import { APP_CONFIG } from './app-config.js';
 
-const CLOUD_CONFIG_KEY = 'itqan_cloud_sync_cfg_v1';
+const CLOUD_CONFIG_KEY = APP_CONFIG.cloudConfigKey;
+const DEFAULT_ROOM_ID = APP_CONFIG.defaultRoomId;
 
 export const SUPABASE_SETUP_SQL = `-- Run once in Supabase SQL Editor (https://supabase.com/dashboard -> SQL Editor)
 create table if not exists public.itqan_sync (
@@ -54,7 +56,7 @@ export function saveCloudConfig(cfg) {
     const clean = {
       url: String(cfg.url).trim().replace(/\/+$/, ''),
       anonKey: String(cfg.anonKey).trim(),
-      roomId: String(cfg.roomId || 'itqan_main').trim() || 'itqan_main',
+      roomId: String(cfg.roomId || DEFAULT_ROOM_ID).trim() || DEFAULT_ROOM_ID,
       enabled: cfg.enabled !== false,
     };
     localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(clean));
@@ -70,7 +72,7 @@ export function encodeCloudSyncLink(cfg, baseUrl) {
     v: 1,
     u: String(cfg.url || '').trim().replace(/\/+$/, ''),
     k: String(cfg.anonKey || '').trim(),
-    r: String(cfg.roomId || 'itqan_main').trim() || 'itqan_main',
+    r: String(cfg.roomId || DEFAULT_ROOM_ID).trim() || DEFAULT_ROOM_ID,
   };
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
   let bin = '';
@@ -90,7 +92,7 @@ export function decodeCloudSyncToken(tokenOrHash) {
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const obj = JSON.parse(new TextDecoder().decode(bytes));
     if (obj && obj.v === 1 && obj.u && obj.k) {
-      return { url: obj.u, anonKey: obj.k, roomId: obj.r || 'itqan_main', enabled: true };
+      return { url: obj.u, anonKey: obj.k, roomId: obj.r || DEFAULT_ROOM_ID, enabled: true };
     }
   } catch {}
   return null;
@@ -290,7 +292,7 @@ export function createCloudSyncController({ onRemoteState, onStatusChange } = {}
     config = {
       url: String(newCfg.url).trim().replace(/\/+$/, ''),
       anonKey: String(newCfg.anonKey).trim(),
-      roomId: String(newCfg.roomId || 'itqan_main').trim() || 'itqan_main',
+      roomId: String(newCfg.roomId || DEFAULT_ROOM_ID).trim() || DEFAULT_ROOM_ID,
       enabled: true,
     };
     setStatus('connecting');

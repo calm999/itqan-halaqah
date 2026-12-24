@@ -926,6 +926,24 @@ test('Teacher Word (.docx) and Excel (.xlsx) export/import round-trip cleanly wi
   assert.equal(importedStudent.parentWhatsapp, '+966551112233');
 });
 
+test('All 114 Surahs include exact Madinah Mushaf Ayah counts summing to 6,236', () => {
+  const mushaf = JSON.parse(fs.readFileSync(new URL('../data/quran-pages.json', import.meta.url), 'utf8'));
+  const expectedBySurah = {};
+  for (const rows of Object.values(mushaf.pages)) {
+    for (const [s, a] of rows) expectedBySurah[s] = Math.max(expectedBySurah[s] || 0, Number(a));
+  }
+  const totalAyahs = SURAHS.reduce((sum, s) => sum + s.ayahCount, 0);
+  assert.equal(totalAyahs, 6236);
+  assert.equal(SURAHS[0].ayahCount, 7);   // Al-Fatihah
+  assert.equal(SURAHS[1].ayahCount, 286); // Al-Baqarah
+  assert.equal(SURAHS[65].ayahCount, 12); // At-Tahrim
+  assert.equal(SURAHS[113].ayahCount, 6); // An-Nas
+  for (const s of SURAHS) {
+    assert.equal(s.ayahCount, expectedBySurah[s.num], `Surah ${s.num} ayahCount mismatch`);
+  }
+});
+
+
 
 
 

@@ -1,7 +1,8 @@
 // Offline-first storage layer: IndexedDB v2 primary with localStorage fallback + rolling 14-day snapshots + FileHandle store + sync outbox + 3-level auth + RBAC + CRUD + student Mushaf tracking
+import { APP_CONFIG } from './app-config.js';
 
-const STORAGE_KEY = 'itqan_halaqah_state_v1';
-const DB_NAME = 'itqan_halaqah_db';
+const STORAGE_KEY = APP_CONFIG.storageKey;
+const DB_NAME = APP_CONFIG.dbName;
 const DB_VERSION = 2;
 const STORE_NAME = 'app_state';
 const BACKUP_STORE_NAME = 'daily_backups';

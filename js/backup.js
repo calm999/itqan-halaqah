@@ -1,6 +1,7 @@
 // Permanent file & GitHub DB persistence + automated end-of-day backup & email helpers
+import { APP_CONFIG } from './app-config.js';
 
-const GITHUB_DB_CONFIG_KEY = 'itqan_github_db_config_v1';
+const GITHUB_DB_CONFIG_KEY = APP_CONFIG.githubConfigKey;
 
 export const GITHUB_BACKUP_WORKFLOW_YAML = `name: Daily Itqan DB Email Backup
 
@@ -161,8 +162,10 @@ function base64ToUtf8(b64) {
 }
 
 export function sanitizeGithubDbConfig(cfg) {
-  const rawOwner = String(cfg?.owner || 'calm999').trim().replace(/^https?:\/\/github\.com\//i, '').split('/')[0].trim() || 'calm999';
-  let rawRepo = String(cfg?.repo || 'itqan-halaqah').trim().replace(/^https?:\/\/github\.com\//i, '');
+  const defaultOwner = APP_CONFIG.repoOwner || 'calm999';
+  const defaultRepo = APP_CONFIG.repoName || 'itqan2';
+  const rawOwner = String(cfg?.owner || defaultOwner).trim().replace(/^https?:\/\/github\.com\//i, '').split('/')[0].trim() || defaultOwner;
+  let rawRepo = String(cfg?.repo || defaultRepo).trim().replace(/^https?:\/\/github\.com\//i, '');
   if (rawRepo.includes('/')) {
     const parts = rawRepo.split('/').map((x) => x.trim()).filter(Boolean);
     if (parts.length >= 2 && parts[0].toLowerCase() === rawOwner.toLowerCase()) {
@@ -171,7 +174,7 @@ export function sanitizeGithubDbConfig(cfg) {
       rawRepo = parts[0];
     }
   }
-  const cleanRepo = rawRepo.replace(/\.git$/i, '').trim() || 'itqan-halaqah';
+  const cleanRepo = rawRepo.replace(/\.git$/i, '').trim() || defaultRepo;
   const cleanBranch = String(cfg?.branch || 'main').trim() || 'main';
   const cleanPath = String(cfg?.path || 'data/itqan-db.json').replace(/^\/+/, '').trim() || 'data/itqan-db.json';
   const cleanToken = String(cfg?.token || '')
@@ -190,8 +193,8 @@ export function sanitizeGithubDbConfig(cfg) {
 
 export function loadGithubDbConfig() {
   const defaults = {
-    owner: 'calm999',
-    repo: 'itqan-halaqah',
+    owner: APP_CONFIG.repoOwner || 'calm999',
+    repo: APP_CONFIG.repoName || 'itqan2',
     branch: 'main',
     path: 'data/itqan-db.json',
     token: '',
@@ -245,10 +248,11 @@ export async function loadDefaultCloudConfigFile(url = './data/cloud-config.json
     if (!res.ok) return null;
     const cfg = await res.json();
     if (cfg && cfg.enabled !== false && cfg.url && cfg.anonKey) {
+      const defRoom = APP_CONFIG.defaultRoomId || 'itqan2_main';
       return {
         url: String(cfg.url).trim().replace(/\/+$/, ''),
         anonKey: String(cfg.anonKey).trim(),
-        roomId: String(cfg.roomId || 'itqan_main').trim() || 'itqan_main',
+        roomId: String(cfg.roomId || defRoom).trim() || defRoom,
         enabled: true,
       };
     }
