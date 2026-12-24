@@ -1,7 +1,7 @@
 // Live Arabic Quran Recitation Listener, Word-by-Word Alignment & Mistake Correction Engine
 // Uses browser-native Web Speech API (ar-SA) + Uthmani-aware phonetic alignment (zero external dependencies)
 
-import { normalizeArabicForSearch } from './mushaf.js';
+import { normalizeArabicForSearch } from './mushaf.js?v=23';
 
 // Common Uthmani Rasm -> Modern Standard Arabic speech-to-text equivalents
 const UTHMANI_CANONICAL_MAP = {

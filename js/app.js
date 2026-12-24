@@ -1,4 +1,4 @@
-import { JUZ_LIST, SURAHS, getSurah, getSurahsInJuz, pageToJuz } from './quran-data.js';
+import { JUZ_LIST, SURAHS, getSurah, getSurahsInJuz, pageToJuz } from './quran-data.js?v=23';
 import {
   MISTAKE_WEIGHTS,
   calcWeightedMistakes,
@@ -11,8 +11,8 @@ import {
   encodeParentSnapshot,
   decodeParentSnapshot,
   getMasteryBand,
-} from './analytics.js';
-import { t, formatDate } from './i18n.js';
+} from './analytics.js?v=23';
+import { t, formatDate } from './i18n.js?v=23';
 import {
   REGIONS,
   ALL_REGION_IDS,
@@ -74,7 +74,7 @@ import {
   saveDbFileHandle,
   loadDbFileHandle,
   clearDbFileHandle,
-} from './storage.js';
+} from './storage.js?v=23';
 import {
   STAGES,
   getStageLabel,
@@ -87,7 +87,7 @@ import {
   importWorkbookToState,
   rowsToTsv,
   bytesToBase64,
-} from './excel-io.js';
+} from './excel-io.js?v=23';
 import {
   EXPECTED_QURAN_SHA256,
   QURAN_RECITERS,
@@ -103,7 +103,7 @@ import {
   estimateAyahAtProgress,
   estimateProgressForAyah,
   getNextAyahInMushaf,
-} from './mushaf.js';
+} from './mushaf.js?v=23';
 import {
   SUPABASE_SETUP_SQL,
   loadCloudConfig,
@@ -112,7 +112,7 @@ import {
   encodeCloudSyncLink,
   decodeCloudSyncToken,
   createCloudSyncController,
-} from './cloud-sync.js';
+} from './cloud-sync.js?v=23';
 import {
   GITHUB_BACKUP_WORKFLOW_YAML,
   getLocalTodayDateStr,
@@ -132,17 +132,17 @@ import {
   buildDailyBackupEmailSummary,
   sendBackupViaWebhookOrEmailJS,
   recordBackupLog,
-} from './backup.js';
+} from './backup.js?v=23';
 import {
   normalizeQuranWord,
   buildPageWordStream,
   alignRecitationToPage,
   isSpeechRecognitionSupported,
   createSpeechListener,
-} from './recitation-listener.js';
-import { APP_CONFIG } from './app-config.js';
+} from './recitation-listener.js?v=23';
+import { APP_CONFIG } from './app-config.js?v=23';
 
-const APP_VERSION = 'v22';
+const APP_VERSION = 'v23';
 const AUTH_KEY = APP_CONFIG.authKey;
 const IS_LOCAL_HOST = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname);
 const THEME_LIST = [

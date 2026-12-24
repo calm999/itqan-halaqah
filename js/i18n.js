@@ -1,5 +1,5 @@
 // Bilingual Arabic (RTL) & English (LTR) translations
-import { APP_CONFIG } from './app-config.js';
+import { APP_CONFIG } from './app-config.js?v=23';
 
 export const I18N = {
   ar: {

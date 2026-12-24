@@ -1,6 +1,6 @@
 // Core analytics, weighted error scoring, mastery, pace, Juz estimation, points/badges, and shareable parent link codec
 
-import { JUZ_LIST, getJuz, pageToJuz } from './quran-data.js';
+import { JUZ_LIST, getJuz, pageToJuz } from './quran-data.js?v=23';
 
 export const MISTAKE_WEIGHTS = Object.freeze({
   memoryGap: 0.85,
