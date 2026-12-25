@@ -1,5 +1,5 @@
 // Offline-first storage layer: IndexedDB v2 primary with localStorage fallback + rolling 14-day snapshots + FileHandle store + sync outbox + 3-level auth + RBAC + CRUD + student Mushaf tracking
-import { APP_CONFIG } from './app-config.js?v=23';
+import { APP_CONFIG } from './app-config.js?v=26';
 
 const STORAGE_KEY = APP_CONFIG.storageKey;
 const DB_NAME = APP_CONFIG.dbName;

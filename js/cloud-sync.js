@@ -1,6 +1,6 @@
 // Zero-dependency Real-Time Cloud Sync Engine (Supabase REST + Realtime WebSocket + Smart Polling Fallback)
 // Allows Supervisors, Teachers, Students, and Parents on different phones to sync live automatically.
-import { APP_CONFIG } from './app-config.js?v=23';
+import { APP_CONFIG } from './app-config.js?v=26';
 
 const CLOUD_CONFIG_KEY = APP_CONFIG.cloudConfigKey;
 const DEFAULT_ROOM_ID = APP_CONFIG.defaultRoomId;

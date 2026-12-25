@@ -1,5 +1,5 @@
 // Permanent file & GitHub DB persistence + automated end-of-day backup & email helpers
-import { APP_CONFIG } from './app-config.js?v=23';
+import { APP_CONFIG } from './app-config.js?v=26';
 
 const GITHUB_DB_CONFIG_KEY = APP_CONFIG.githubConfigKey;
 
