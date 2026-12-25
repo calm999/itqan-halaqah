@@ -72,8 +72,60 @@
   ],
   "version": 6,
   "requests": [],
-  "revision": 21,
+  "revision": 22,
   "sessions": [
+    {
+      "id": "sess_1798208678857_xrqm",
+      "studentId": "st6",
+      "date": "2026-12-25",
+      "type": "hifz",
+      "surahNum": 78,
+      "startAyah": 31,
+      "endAyah": 40,
+      "startPage": 583,
+      "endPage": 583,
+      "pagesRecited": 1,
+      "juz": 30,
+      "mistakes": {
+        "memoryGap": 1,
+        "linkage": 1,
+        "tajweed": 1,
+        "selfCorrection": 0
+      },
+      "markedAyahs": {
+        "78:37": "linkage",
+        "78:38": "tajweed",
+        "78:33": "memoryGap"
+      },
+      "ayahErrors": [
+        {
+          "key": "78:37",
+          "surahNum": 78,
+          "ayahNum": 37,
+          "page": 583,
+          "type": "linkage"
+        },
+        {
+          "key": "78:38",
+          "surahNum": 78,
+          "ayahNum": 38,
+          "page": 583,
+          "type": "tajweed"
+        },
+        {
+          "key": "78:33",
+          "surahNum": 78,
+          "ayahNum": 33,
+          "page": 583,
+          "type": "memoryGap"
+        }
+      ],
+      "notes": "",
+      "recordedById": "t3",
+      "recordedByName": "عرفات عادل",
+      "isSubstitute": false,
+      "syncStatus": "synced"
+    },
     {
       "id": "sess_1798208612066_8dba",
       "studentId": "st6",
@@ -1151,6 +1203,35 @@
             "lastDate": "2026-12-24",
             "sessionId": "sess_1798123101766_shxl"
           }
+        },
+        "583": {
+          "78:37": {
+            "surahNum": 78,
+            "ayahNum": 37,
+            "page": 583,
+            "type": "linkage",
+            "count": 1,
+            "lastDate": "2026-12-25",
+            "sessionId": "sess_1798208678857_xrqm"
+          },
+          "78:38": {
+            "surahNum": 78,
+            "ayahNum": 38,
+            "page": 583,
+            "type": "tajweed",
+            "count": 1,
+            "lastDate": "2026-12-25",
+            "sessionId": "sess_1798208678857_xrqm"
+          },
+          "78:33": {
+            "surahNum": 78,
+            "ayahNum": 33,
+            "page": 583,
+            "type": "memoryGap",
+            "count": 1,
+            "lastDate": "2026-12-25",
+            "sessionId": "sess_1798208678857_xrqm"
+          }
         }
       },
       "parentWhatsapp": "",
@@ -1474,7 +1555,7 @@
     }
   ],
   "syncQueue": [],
-  "updatedAt": "2026-12-25T14:23:32.065Z",
+  "updatedAt": "2026-12-25T14:24:38.858Z",
   "attendance": [
     {
       "id": "att_st7_1798120969421",
@@ -1848,7 +1929,7 @@
     "lastBackupDate": "2026-12-17",
     "lastBackupSentAt": "2026-12-17T17:58:39.504Z",
     "lastBackupStatus": "sent",
-    "lastGithubCommitAt": "2026-12-24T14:38:21.766Z"
+    "lastGithubCommitAt": "2026-12-25T14:23:32.065Z"
   },
   "userCategories": {
     "superior": {
@@ -1893,5 +1974,5 @@
     }
   },
   "archivedStudents": [],
-  "exportedAt": "2026-12-25T14:23:33.764Z"
+  "exportedAt": "2026-12-25T14:24:40.468Z"
 }
